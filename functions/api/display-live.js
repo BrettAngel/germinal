@@ -1,63 +1,44 @@
 // Cloudflare Pages Function — GET /api/display-live?theme=love
 //
-// Returns the current "mother" canvas for a theme. Source order:
-//   1. mother_display row for the theme (written by /api/canvas-save)
-//   2. newest canvas_states row for the theme (if mother_display is empty)
-//   3. 200 { empty:true } so the live display can run its local simulation
-//
-// Previously this returned 404 whenever mother_display had no row for the
-// theme (which is the case until someone saves a canvas), so live.html sat on
-// "The canvas is waking…". It also used .single(), which errors on 0 rows.
+// Returns the live wall for a theme. Source order:
+//   1. wall:<theme> in mother_display — the rolling aggregate (format 'gw1'),
+//      faded to the current minute before it is returned
+//   2. the legacy full-canvas mother_display row (format 'legacy')
+//   3. 200 { empty:true } so the live display can show plain randomness
 import { createClient } from '@supabase/supabase-js';
 import { validateTheme } from '../../lib/validate.js';
+import { decodeWall, encodeWall, decayWall, nowMinutes } from '../../lib/wall.js';
+import { corsHeaders, preflight } from '../../lib/guard.js';
 
 export async function onRequestGet(context){
   const { request, env } = context;
-  const headers = {
-    'Access-Control-Allow-Origin':'*',
-    'Content-Type':'application/json',
-    'Cache-Control':'public, max-age=30',
-  };
-  const url = new URL(request.url);
-  const json = (obj, status=200) => new Response(JSON.stringify(obj), { status, headers });
-  const t = validateTheme(url.searchParams.get('theme'));
-  if(!t.ok) return json({ empty:true, error:t.error }, 400);
+  const headers = corsHeaders(request, { 'Cache-Control': 'public, max-age=20' });
+  const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers });
+  const t = validateTheme(new URL(request.url).searchParams.get('theme'));
+  if(!t.ok) return json({ empty: true, error: t.error }, 400);
   const theme = t.value;
-
-  if(!env.SUPABASE_URL || !env.SUPABASE_SERVICE_KEY){
-    return json({ theme, empty:true, error:'Server not configured (SUPABASE_URL / SUPABASE_SERVICE_KEY missing)' }, 503);
-  }
+  if(!env.SUPABASE_URL || !env.SUPABASE_SERVICE_KEY) return json({ theme, empty: true, error: 'Server not configured' }, 503);
   try{
-    const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_KEY);
-
-    const { data:mother, error:mErr } = await supabase
-      .from('mother_display').select('*').eq('theme', theme).maybeSingle();
-    if(mErr) console.warn('mother_display query failed:', mErr.message);
-    if(mother && mother.cell_data){
-      return json({
-        theme:mother.theme, generation:mother.generation,
-        cellData:mother.cell_data, contributorCount:mother.contributor_count,
-        lastUpdated:mother.updated_at, source:'mother_display',
-      });
+    const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_KEY, { auth: { persistSession: false } });
+    const { data: rows, error } = await supabase.from('mother_display')
+      .select('theme,generation,cell_data,contributor_count,updated_at').in('theme', ['wall:' + theme, theme]);
+    if(error) throw error;
+    const wallRow = (rows || []).find(r => r.theme === 'wall:' + theme);
+    const wall = wallRow && decodeWall(wallRow.cell_data);
+    if(wall){
+      decayWall(wall, nowMinutes());
+      return json({ theme, format: 'gw1', wall: encodeWall(wall), cells: wall.cells.size,
+        generation: wallRow.generation, contributorCount: wallRow.contributor_count, lastUpdated: wallRow.updated_at, source: 'wall' });
     }
-
-    const { data:latest, error:lErr } = await supabase
-      .from('canvas_states')
-      .select('theme,generation,cell_data,created_at')
-      .eq('theme', theme).order('created_at', { ascending:false }).limit(1).maybeSingle();
-    if(lErr) console.warn('canvas_states query failed:', lErr.message);
-    if(latest && latest.cell_data){
-      const { count } = await supabase.from('canvas_states')
-        .select('contributor_id', { count:'exact', head:true }).eq('theme', theme);
-      return json({
-        theme:latest.theme, generation:latest.generation,
-        cellData:latest.cell_data, contributorCount:count ?? null,
-        lastUpdated:latest.created_at, source:'canvas_states',
-      });
+    const legacy = (rows || []).find(r => r.theme === theme);
+    if(legacy && legacy.cell_data){
+      return json({ theme, format: 'legacy', cellData: legacy.cell_data, generation: legacy.generation,
+        contributorCount: legacy.contributor_count, lastUpdated: legacy.updated_at, source: 'mother_display' });
     }
-
-    return json({ theme, empty:true, generation:0, cellData:null, contributorCount:0 });
+    return json({ theme, empty: true, generation: 0, cellData: null, contributorCount: 0 });
   }catch(err){
-    return json({ theme, empty:true, error:err.message }, 500);
+    console.error('display-live failed', err && err.message);
+    return json({ theme, empty: true, error: 'Live wall unavailable' }, 500);
   }
 }
+export const onRequestOptions = ({ request }) => preflight(request);

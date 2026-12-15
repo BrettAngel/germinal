@@ -25,11 +25,10 @@ CREATE TABLE IF NOT EXISTS mother_display (
   updated_at        TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Allow public read access to canvas states and mother display
+-- Security (Dec 2026): RLS on, NO policies, and no grants for anon/authenticated.
+-- Only the Cloudflare Pages Functions (service key, server-side) read and write.
+-- The live wall lives in mother_display rows named 'wall:<theme>'; daily funnel
+-- counts in rows named 'funnel:YYYY-MM-DD'. No other tables are needed.
 ALTER TABLE canvas_states ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mother_display ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY "Public read" ON canvas_states FOR SELECT USING (true);
-CREATE POLICY "Public insert" ON canvas_states FOR INSERT WITH CHECK (true);
-CREATE POLICY "Public read mother" ON mother_display FOR SELECT USING (true);
-CREATE POLICY "Public upsert mother" ON mother_display FOR ALL USING (true);
+REVOKE ALL ON TABLE canvas_states, mother_display FROM anon, authenticated;
