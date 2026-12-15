@@ -9,3 +9,6 @@
 # Legacy share links of the form /c/<id> (app.html still understands them, but
 # without this they fell through to the landing page). Send them to ?c=<id>.
 /c/:id     /app?c=:id   302
+#
+# No favicon.ico file: serve the SVG icon instead of a 404 (it showed as a console error on /live).
+/favicon.ico  /favicon.svg  200

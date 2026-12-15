@@ -64,15 +64,18 @@ export async function onRequestPost(context){
         const { data: row, error: rErr } = await supabase.from('mother_display')
           .select('generation,cell_data,contributor_count').eq('theme', wallKey).maybeSingle();
         if(rErr) throw rErr;
-        let wall = row && decodeWall(row.cell_data);
+        let wall = row && decodeWall(row.cell_data), base = { generation: 0, contributors: 0 };
         if(!wall){
-          const { data: legacy } = await supabase.from('mother_display').select('cell_data').eq('theme', theme).maybeSingle();
-          wall = legacy && legacy.cell_data && !legacy.cell_data.startsWith('g') ? legacyToWall(legacy.cell_data, nowMin) : emptyWall(nowMin);
+          // First save on this theme: the legacy live canvas (if any) seeds the wall, keeping its counts.
+          const { data: legacy } = await supabase.from('mother_display').select('cell_data,generation,contributor_count').eq('theme', theme).maybeSingle();
+          const ok = legacy && legacy.cell_data && !legacy.cell_data.startsWith('g');
+          wall = ok ? legacyToWall(legacy.cell_data, nowMin) : emptyWall(nowMin);
+          if(ok) base = { generation: legacy.generation || 0, contributors: legacy.contributor_count || 0 };
         }
         decayWall(wall, nowMin);
         const m = mergeContrib(wall, contrib);
-        const gen = (row ? row.generation : 0) + 1;
-        const contributors = (row ? row.contributor_count || 0 : 0) + (seenToday ? 0 : 1);
+        const gen = (row ? row.generation : base.generation) + 1;
+        const contributors = (row ? row.contributor_count || 0 : base.contributors) + (seenToday ? 0 : 1);
         const payload = { generation: gen, cell_data: encodeWall(wall), contributor_count: contributors, updated_at: new Date().toISOString() };
         let ok;
         if(row){
