@@ -58,7 +58,7 @@ export async function onRequestPost(context){
     if(kind === 'e'){
       // First save from this tab today counts as a new contributor.
       const { count: seenToday } = await supabase.from('canvas_states').select('id', { count: 'exact', head: true })
-        .like('contributor_id', '_:' + tags.ipTag + ':' + tags.sesTag);
+        .like('contributor_id', '_:%:' + tags.sesTag);
       // Compare-and-swap on generation so concurrent saves never overwrite each other.
       for(let attempt = 0; attempt < 4; attempt++){
         const { data: row, error: rErr } = await supabase.from('mother_display')
