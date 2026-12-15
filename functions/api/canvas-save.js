@@ -12,6 +12,7 @@ import { createClient } from '@supabase/supabase-js';
 import { validateTheme, validateShareId } from '../../lib/validate.js';
 import { decodeContrib, decodeWall, encodeWall, emptyWall, decayWall, mergeContrib, legacyToWall, nowMinutes, MAX_CONTRIB } from '../../lib/wall.js';
 import { corsHeaders, preflight, originAllowed, anonTags, checkRateLimit, SESSION_RE } from '../../lib/guard.js';
+import { previewDetail } from '../../lib/guard.js';
 
 export const MAX_SAVE_BYTES = Math.ceil(MAX_CONTRIB * 5 / 3) * 4 + 4096;
 const ID_CHARS = 'abcdefghijkmnpqrstuvwxyz23456789';
@@ -118,7 +119,7 @@ export async function onRequestPost(context){
     return json(out);
   }catch(err){
     console.error('canvas-save failed', err && err.message);
-    return json({ error: 'Save failed' }, 500);
+    return json({ error: 'Save failed', detail: previewDetail(request, err) }, 500);
   }
 }
 export const onRequestOptions = ({ request }) => preflight(request);

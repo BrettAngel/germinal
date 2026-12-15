@@ -9,6 +9,7 @@ import { createClient } from '@supabase/supabase-js';
 import { validateTheme } from '../../lib/validate.js';
 import { decodeWall, encodeWall, decayWall, nowMinutes } from '../../lib/wall.js';
 import { corsHeaders, preflight } from '../../lib/guard.js';
+import { previewDetail } from '../../lib/guard.js';
 
 export async function onRequestGet(context){
   const { request, env } = context;
@@ -38,7 +39,7 @@ export async function onRequestGet(context){
     return json({ theme, empty: true, generation: 0, cellData: null, contributorCount: 0 });
   }catch(err){
     console.error('display-live failed', err && err.message);
-    return json({ theme, empty: true, error: 'Live wall unavailable' }, 500);
+    return json({ theme, empty: true, error: 'Live wall unavailable', detail: previewDetail(request, err) }, 500);
   }
 }
 export const onRequestOptions = ({ request }) => preflight(request);
