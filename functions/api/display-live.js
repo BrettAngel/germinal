@@ -10,6 +10,7 @@ import { validateTheme } from '../../lib/validate.js';
 import { decodeWall, encodeWall, decayWall, nowMinutes } from '../../lib/wall.js';
 import { corsHeaders, preflight } from '../../lib/guard.js';
 import { previewDetail } from '../../lib/guard.js';
+import { maybeSnapshot, maybeBackfill } from '../../lib/snapshots.js';
 
 export async function onRequestGet(context){
   const { request, env } = context;
@@ -21,6 +22,8 @@ export async function onRequestGet(context){
   if(!env.SUPABASE_URL || !env.SUPABASE_SERVICE_KEY) return json({ theme, empty: true, error: 'Server not configured' }, 503);
   try{
     const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_KEY, { auth: { persistSession: false } });
+    // Time Machine: the background display polls this, so it is the snapshot clock.
+    context.waitUntil?.((async () => { await maybeBackfill(supabase, theme); await maybeSnapshot(supabase, theme); })());
     const { data: rows, error } = await supabase.from('mother_display')
       .select('theme,generation,cell_data,contributor_count,updated_at').in('theme', ['wall:' + theme, theme]);
     if(error) throw error;

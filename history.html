@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Germinal · Time Machine</title>
+<meta name="description" content="Look back through the live Germinal wall and save any moment to print.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;1,300;1,400&family=Courier+Prime&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+:root{--gold:#c8a96e;--bg:#06060f;--txt:#e8e0d0;--dim:rgba(232,224,208,.6);--line:rgba(200,169,110,.2);}
+html,body{height:100%;background:var(--bg);color:var(--txt);font-family:'Cormorant Garamond',serif;}
+body{display:flex;flex-direction:column;height:100dvh;overflow:hidden;}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:14px 22px 6px;}
+.brand{font-family:'Courier Prime',monospace;font-size:11px;letter-spacing:.4em;text-transform:uppercase;color:var(--gold);text-decoration:none;}
+h1{font-weight:300;font-style:italic;font-size:clamp(22px,3vw,32px);color:#f4ecda;}
+h1 em{color:var(--gold);}
+.nav a{font-family:'Courier Prime',monospace;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--dim);text-decoration:none;margin-left:16px;}
+.nav a:hover{color:var(--gold);}
+#stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:8px 22px;position:relative;}
+canvas{display:block;image-rendering:pixelated;image-rendering:crisp-edges;max-width:100%;max-height:100%;
+  box-shadow:0 0 60px rgba(0,0,0,.8),0 0 0 1px rgba(200,169,110,.15);transition:opacity .18s;}
+canvas.loading{opacity:.55;}
+#msg{position:absolute;font-style:italic;color:var(--dim);font-size:20px;}
+footer{padding:6px 22px 16px;display:flex;flex-direction:column;gap:10px;}
+.when{display:flex;align-items:baseline;justify-content:center;gap:14px;flex-wrap:wrap;text-align:center;}
+#date{font-size:clamp(22px,3.2vw,34px);font-weight:300;font-style:italic;color:#f4ecda;}
+#time{font-family:'Courier Prime',monospace;font-size:clamp(13px,1.6vw,17px);color:var(--gold);letter-spacing:.08em;}
+#meta{font-family:'Courier Prime',monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);}
+.scrub{position:relative;height:44px;display:flex;align-items:center;}
+input[type=range]{width:100%;appearance:none;-webkit-appearance:none;background:transparent;height:44px;cursor:pointer;position:relative;z-index:2;}
+input[type=range]::-webkit-slider-runnable-track{height:2px;background:linear-gradient(90deg,rgba(200,169,110,.25),var(--gold));}
+input[type=range]::-moz-range-track{height:2px;background:linear-gradient(90deg,rgba(200,169,110,.25),var(--gold));}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;margin-top:-10px;
+  background:var(--bg);border:2px solid var(--gold);box-shadow:0 0 14px rgba(200,169,110,.45);}
+input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:var(--bg);border:2px solid var(--gold);}
+#ticks{position:absolute;left:11px;right:11px;top:0;bottom:0;pointer-events:none;z-index:1;}
+#ticks i{position:absolute;top:50%;width:1px;height:8px;margin-top:8px;background:rgba(200,169,110,.35);}
+#ticks i.a{height:12px;background:rgba(140,170,220,.55);}
+#ticks span{position:absolute;top:0;font-family:'Courier Prime',monospace;font-size:10px;color:var(--dim);transform:translateX(-50%);white-space:nowrap;}
+.controls{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;}
+button,select,label.chk{font-family:'Courier Prime',monospace;font-size:12px;letter-spacing:.12em;text-transform:uppercase;
+  color:var(--txt);background:rgba(200,169,110,.06);border:1px solid var(--line);border-radius:22px;padding:9px 14px;cursor:pointer;}
+button:hover{border-color:var(--gold);color:var(--gold);}
+button.primary{border-color:var(--gold);color:var(--gold);}
+button:disabled{opacity:.35;cursor:default;}
+select{appearance:none;-webkit-appearance:none;padding-right:14px;}
+label.chk{display:flex;align-items:center;gap:6px;cursor:pointer;}
+label.chk input{accent-color:var(--gold);}
+.sep{width:1px;height:22px;background:var(--line);margin:0 4px;}
+@media (max-width:600px){
+  header{padding:10px 14px 2px;} footer{padding:4px 14px 12px;} #stage{padding:6px 10px;}
+  .nav a{margin-left:10px;}
+  button,select,label.chk{padding:8px 11px;font-size:11px;}
+  .controls{gap:6px;}
+  #dlLabel{display:none;}
+}
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">Germinal</a>
+  <h1>Time <em>Machine</em></h1>
+  <nav class="nav"><a href="/live">Live</a><a href="/app">Create</a></nav>
+</header>
+<div id="stage"><canvas id="view" width="900" height="660"></canvas><div id="msg">Loading the archive…</div></div>
+<footer>
+  <div class="when"><span id="date">—</span><span id="time"></span><span id="meta"></span></div>
+  <div class="scrub"><div id="ticks"></div><input id="slider" type="range" min="0" max="0" value="0" step="1" aria-label="Moment in time"></div>
+  <div class="controls">
+    <button id="prev" title="Older (←)">◀</button>
+    <button id="play" title="Play (space)">▶ Play</button>
+    <button id="next" title="Newer (→)">▶</button>
+    <button id="now" class="primary">Now</button>
+    <span class="sep"></span>
+    <select id="size" aria-label="Print size"><option value="5">Print · 4500 px</option><option value="8" selected>Print · 7200 px</option></select>
+    <label class="chk"><input type="checkbox" id="caption" checked> Caption</label>
+    <button id="dl" class="primary"><span id="dlLabel">Download </span>PNG</button>
+  </div>
+</footer>
+<script>
+// Frames are rebuilt exactly as the live display draws them: held cells in their own
+// colour, free cells as the dark full-spectrum substrate. The substrate is seeded from
+// the moment's timestamp, so one snapshot always looks (and prints) the same.
+const WC=900, WR=660, WT=WC*WR;
+const theme=(String(new URLSearchParams(location.search).get('theme')||'').toLowerCase()
+  .replace(/[^a-z0-9 \-]+/g,' ').replace(/\s+/g,' ').trim().slice(0,40).trim())||'love';
+const view=document.getElementById('view'), vctx=view.getContext('2d');
+const $=id=>document.getElementById(id);
+const x5=q=>(q<<3)|(q>>2);
+function hsl(h,s,l){s/=100;l/=100;const k=n=>(n+h/30)%12,a=s*Math.min(l,1-l);const f=n=>l-a*Math.max(-1,Math.min(k(n)-3,Math.min(9-k(n),1)));return [f(0)*255,f(8)*255,f(4)*255];}
+const DARK=['#080810','#09090f','#0a0a12','#0b0b14','#0c0c16','#08080e','#0a0910','#0c0b14','#0e0d16','#0d0c18']
+  .map(h=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)]);
+function rng(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function hashStr(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+function fromB64(str){const bin=atob(str),b=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)b[i]=bin.charCodeAt(i);return b;}
+
+// Decode gw1 into a per-cell colour map (same flicker rule as /live, seeded).
+function frameCells(wallStr, seedKey){
+  const b=fromB64(wallStr.slice(4)), held=new Map(), rnd=rng(hashStr(seedKey));
+  for(let o=8;o+6<=b.length;o+=6){
+    const i=(b[o]<<16)|(b[o+1]<<8)|b[o+2], q=((b[o+3]&127)<<8)|b[o+4], h=b[o+5];
+    if(i<WT&&h>0) held.set(i,[x5((q>>10)&31),x5((q>>5)&31),x5(q&31),h]);
+  }
+  const px=new Uint8Array(WT*3), flick=rng(hashStr(seedKey+'f'));
+  for(let i=0;i<WT;i++){
+    let c;
+    const w=held.get(i);
+    if(w&&(w[3]>=40||flick()<w[3]/40)) c=w;
+    else c = rnd()<0.05 ? hsl(rnd()*360|0,55,6+(rnd()*8|0)) : DARK[(rnd()*DARK.length)|0];
+    px[i*3]=c[0];px[i*3+1]=c[1];px[i*3+2]=c[2];
+  }
+  return px;
+}
+function paint(canvas, px, scale){
+  canvas.width=WC*scale; canvas.height=WR*scale;
+  const ctx=canvas.getContext('2d'), img=ctx.createImageData(WC,WR), d=img.data;
+  for(let i=0;i<WT;i++){d[i*4]=px[i*3];d[i*4+1]=px[i*3+1];d[i*4+2]=px[i*3+2];d[i*4+3]=255;}
+  if(scale===1){ctx.putImageData(img,0,0);return;}
+  const small=document.createElement('canvas'); small.width=WC; small.height=WR;
+  small.getContext('2d').putImageData(img,0,0);
+  ctx.imageSmoothingEnabled=false; ctx.drawImage(small,0,0,WC*scale,WR*scale);
+}
+
+// ── Timeline: snapshots + "now" at the right end ──
+let items=[], idx=0, cache=new Map(), token=0, playing=null;
+const KIND={w:'Live wall',m:'Master canvas',c:'Saved canvas',n:'Live now'};
+const fmtD=new Intl.DateTimeFormat(undefined,{weekday:'short',day:'numeric',month:'long',year:'numeric'});
+const fmtT=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit',timeZoneName:'short'});
+const fmtS=new Intl.DateTimeFormat(undefined,{day:'numeric',month:'short'});
+
+async function getItem(it){
+  if(cache.has(it.id)) return cache.get(it.id);
+  const r=await fetch('/api/history/'+encodeURIComponent(it.id)+'?theme='+encodeURIComponent(theme));
+  if(!r.ok) throw new Error('HTTP '+r.status);
+  const d=await r.json(); cache.set(it.id,d);
+  if(cache.size>40) cache.delete(cache.keys().next().value);
+  return d;
+}
+async function show(i){
+  idx=Math.max(0,Math.min(items.length-1,i));
+  const it=items[idx]; if(!it) return;
+  $('slider').value=idx;
+  const my=++token; view.classList.add('loading');
+  try{
+    const d=await getItem(it); if(my!==token) return;
+    const at=new Date(d.at||it.at);
+    paint(view, frameCells(d.wall, it.id==='now'?d.at:it.id), 1);
+    view.classList.remove('loading'); $('msg').style.display='none';
+    $('date').textContent=it.id==='now'?'Now':fmtD.format(at);
+    $('time').textContent=fmtT.format(at);
+    $('meta').textContent=(KIND[d.kind]||'')+' · gen '+(d.generation||0)+' · '+(d.cells||0).toLocaleString()+' cells';
+    $('prev').disabled=idx===0; $('next').disabled=idx===items.length-1;
+    // prefetch neighbours
+    [idx-1,idx+1].forEach(j=>{ if(items[j]&&!cache.has(items[j].id)) getItem(items[j]).catch(()=>{}); });
+  }catch(e){ if(my===token){ $('msg').style.display='block'; $('msg').textContent='This moment could not be loaded.'; view.classList.remove('loading'); } }
+}
+function ticks(){
+  const t=$('ticks'); t.innerHTML=''; const n=items.length; if(n<2) return;
+  let lastLabel=-1e9, lastMonth='';
+  items.forEach((it,k)=>{
+    const x=k/(n-1)*100, m=document.createElement('i'); m.style.left=x+'%'; if(it.kind!=='w') m.className='a'; t.appendChild(m);
+    const lab=fmtS.format(new Date(it.at));
+    if(lab!==lastMonth && x-lastLabel>9 && x<94){ const s=document.createElement('span'); s.style.left=x+'%'; s.textContent=lab; t.appendChild(s); lastLabel=x; lastMonth=lab; }
+  });
+}
+async function loadList(keepId){
+  const r=await fetch('/api/history?theme='+encodeURIComponent(theme),{cache:'no-store'});
+  const d=await r.json().catch(()=>({}));
+  const snaps=(d.snapshots||[]).map(s=>({id:s.id,at:s.at,kind:s.kind}));
+  items=[...snaps,{id:'now',at:new Date().toISOString(),kind:'n'}];
+  $('slider').max=items.length-1; ticks();
+  let k=items.length-1; if(keepId){ const j=items.findIndex(x=>x.id===keepId); if(j>=0) k=j; }
+  const want=new URLSearchParams(location.search).get('at');
+  if(want&&!keepId){ const j=items.findIndex(x=>x.id.startsWith(want)); if(j>=0) k=j; }
+  show(k);
+}
+function stopPlay(){ if(playing){ clearInterval(playing); playing=null; $('play').textContent='▶ Play'; } }
+function togglePlay(){
+  if(playing){ stopPlay(); return; }
+  if(idx>=items.length-1) idx=-1;
+  $('play').textContent='❚❚ Pause';
+  const step=async()=>{ if(idx>=items.length-1){ stopPlay(); return; } await show(idx+1); };
+  step(); playing=setInterval(step, 900);
+}
+
+$('slider').addEventListener('input',e=>{ stopPlay(); show(+e.target.value); });
+$('prev').onclick=()=>{ stopPlay(); show(idx-1); };
+$('next').onclick=()=>{ stopPlay(); show(idx+1); };
+$('now').onclick=()=>{ stopPlay(); cache.delete('now'); show(items.length-1); };
+$('play').onclick=togglePlay;
+document.addEventListener('keydown',e=>{
+  if(e.key==='ArrowLeft'){ stopPlay(); show(idx-1); } else if(e.key==='ArrowRight'){ stopPlay(); show(idx+1); }
+  else if(e.key===' '){ e.preventDefault(); togglePlay(); } else if(e.key==='Home'){ show(0); } else if(e.key==='End'){ show(items.length-1); }
+});
+
+// ── Print export: integer nearest-neighbour upscale, optional caption band ──
+function stamp(at){ const p=n=>String(n).padStart(2,'0'); return at.getFullYear()+'-'+p(at.getMonth()+1)+'-'+p(at.getDate())+'_'+p(at.getHours())+p(at.getMinutes()); }
+$('dl').onclick=async()=>{
+  const it=items[idx]; if(!it) return;
+  $('dl').disabled=true;
+  try{
+    const d=await getItem(it), at=new Date(d.at||it.at), scale=+$('size').value||8;
+    const px=frameCells(d.wall, it.id==='now'?d.at:it.id);
+    const art=document.createElement('canvas'); paint(art,px,scale);
+    const cap=$('caption').checked ? Math.round(art.width*0.035) : 0;
+    const out=document.createElement('canvas'); out.width=art.width; out.height=art.height+cap;
+    const ctx=out.getContext('2d'); ctx.fillStyle='#06060f'; ctx.fillRect(0,0,out.width,out.height);
+    ctx.imageSmoothingEnabled=false; ctx.drawImage(art,0,0);
+    if(cap){
+      const tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'';
+      ctx.fillStyle='#c8a96e'; ctx.textBaseline='middle';
+      ctx.font='italic '+Math.round(cap*0.46)+'px "Cormorant Garamond", serif';
+      ctx.fillText('Germinal', Math.round(cap*0.6), art.height+cap/2);
+      ctx.fillStyle='rgba(232,224,208,.85)'; ctx.font=Math.round(cap*0.3)+'px "Courier Prime", monospace';
+      ctx.textAlign='right';
+      ctx.fillText(fmtD.format(at)+'  ·  '+fmtT.format(at)+'  ·  gen '+(d.generation||0), out.width-Math.round(cap*0.6), art.height+cap/2);
+    }
+    const blob=await new Promise(res=>out.toBlob(res,'image/png'));
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+    a.download='germinal-'+theme.replace(/\s+/g,'-')+'-'+stamp(at)+(it.id==='now'?'_now':'')+'.png';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 10000);
+    window.__lastExport={w:out.width,h:out.height,name:a.download};
+  }finally{ $('dl').disabled=false; }
+};
+
+loadList().catch(()=>{ $('msg').textContent='The archive could not be loaded.'; });
+setInterval(()=>{ if(!playing && idx===items.length-1){ const id=items[idx]&&items[idx].id; cache.delete('now'); loadList(id).catch(()=>{}); } }, 60000);
+</script>
+</body>
+</html>
