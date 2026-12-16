@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#06060f">
@@ -92,6 +93,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--txt);
   font-family:'Courier Prime',monospace;font-size:10px;letter-spacing:.14em;
   text-transform:uppercase;cursor:pointer;flex-shrink:0;transition:all .15s;}
 #evoBtn:active{transform:scale(.94);}
+#evoBtn.pulse{background:rgba(200,169,110,0.35);transform:scale(.96);}
 
 /* ══ VIEWPORT ══ */
 #vp{flex:1;position:relative;overflow:hidden;background:#000;}
@@ -399,6 +401,32 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--txt);
   text-transform:uppercase;color:var(--gold);opacity:0;transition:opacity .25s,transform .25s;
   pointer-events:none;z-index:70;white-space:nowrap;}
 #toast.on{opacity:1;transform:translateX(-50%) translateY(0);}
+/* Homepage ?join=1: a small corner reminder of the real moves. Not a full-screen overlay. */
+#joinHint{position:absolute;left:14px;bottom:calc(var(--bar)+var(--safe)+12px);z-index:40;
+  max-width:min(240px,72vw);padding:10px 12px;border-radius:8px;pointer-events:none;
+  background:rgba(6,6,15,.82);color:#e8d6a8;font-family:'Courier Prime',monospace;
+  font-size:11px;letter-spacing:.06em;line-height:1.45;opacity:0;transition:opacity .35s;}
+#joinHint.show{opacity:1;}
+
+
+/* First visit: one plain line + experiment note; guided first lasso */
+#firstLine{position:absolute;left:50%;transform:translateX(-50%);top:calc(var(--hdr,52px) + 52px);z-index:45;
+  width:min(560px,92vw);padding:12px 36px 10px 14px;border-radius:10px;background:rgba(6,6,15,.86);
+  border:1px solid rgba(200,169,110,.25);color:#efe3c2;font-family:'Courier Prime',monospace;font-size:13px;line-height:1.45;
+  opacity:0;pointer-events:none;transition:opacity .35s;}
+#firstLine.show{opacity:1;pointer-events:auto;}
+#firstLine .fl-note{margin-top:6px;font-size:11px;color:#a9a294;letter-spacing:.02em;}
+#firstLine a{color:var(--gold);}
+#firstLine .fl-x{position:absolute;right:6px;top:4px;background:none;border:0;color:#a9a294;font-size:18px;cursor:pointer;padding:4px 8px;}
+#guide{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--bar,64px) + var(--safe,0px) + 16px);z-index:60;
+  display:flex;gap:12px;align-items:center;max-width:92vw;padding:10px 12px 10px 16px;border-radius:999px;
+  background:rgba(6,6,15,.9);border:1px solid rgba(200,169,110,.35);color:#f3e6c4;font-family:'Courier Prime',monospace;font-size:13px;
+  opacity:0;pointer-events:none;transition:opacity .3s;}
+#guide.show{opacity:1;pointer-events:auto;}
+#guideSkip{background:rgba(200,169,110,.15);border:1px solid rgba(200,169,110,.4);color:var(--gold);border-radius:999px;padding:5px 12px;cursor:pointer;font:inherit;font-size:12px;}
+#ideaLink{display:inline-block;margin-left:10px;font-family:'Courier Prime',monospace;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);text-decoration:none;opacity:.85;}
+#ideaLink:hover{opacity:1;text-decoration:underline;}
+body.kiosk #firstLine .fl-note a,body.kiosk #ideaLink{display:none;}
 
 /* ══ SIMULATION / GENESIS ══ */
 #simPanel{position:fixed;inset:0;background:rgba(4,4,12,.99);z-index:300;
@@ -673,7 +701,7 @@ body.kiosk .hs .v{font-size:20px;}
       ontouchend="event.preventDefault();dismissOnboard()">
       Begin — make your selection →
     </button>
-    <div class="ob-links"><a href="/how-it-works">How it works</a> · <a href="/privacy">Privacy</a></div>
+    <div class="ob-links"><a href="/app.html?genesis=1">Watch the genesis (about 90 s)</a> · <a href="/how-it-works">How it works</a> · <a href="/privacy">Privacy</a></div>
   </div>
 </div>
 
@@ -682,7 +710,7 @@ body.kiosk .hs .v{font-size:20px;}
   <div id="hdr">
     <div class="hl">
       <h1>Ger<em>minal</em></h1>
-      <div class="sub" id="hdrSub">Zoom · Lasso · Evolve · Share</div>
+      <div class="sub"><span id="hdrSub">Zoom · Lasso · Evolve · Share</span><a id="ideaLink" href="#" onclick="openIdea();return false;">The idea</a></div>
     </div>
     <div id="hud">
       <div class="hs" id="hsGen" title="Canvas generation. Genesis generations run before you arrive; each Evolve adds one."><span class="v" id="hudG">1</span><span class="l">gen</span></div>
@@ -1119,6 +1147,13 @@ body.kiosk .hs .v{font-size:20px;}
 </div>
 
 <div id="toast"></div>
+<div id="joinHint">Lasso what resonates, then press Evolve.</div>
+<div id="firstLine" role="status">
+  <div class="fl-main">Circle a patch that means something to you, then press <b>Evolve</b>. Your choice joins the shared live wall.</div>
+  <div class="fl-note">This is an experiment: your canvas is stored anonymously. <a href="/privacy">Privacy</a> · <a href="#" onclick="openIdea();return false;">The idea</a></div>
+  <button class="fl-x" onclick="hideFirstLine()" aria-label="Dismiss">×</button>
+</div>
+<div id="guide" aria-live="polite"><span id="guideStep"></span><button id="guideSkip" onclick="skipGuide()">Skip</button></div>
 
 <script>
 // ═══════════════════════════════════════════════════════════════════
@@ -1131,6 +1166,8 @@ const CS=2,WC=900,WR=660,WW=WC*CS,WH=WR*CS,WT=WC*WR;
 // ── Pilot readiness: modes & persistence ──
 const QS=new URLSearchParams(location.search);
 const KIOSK=QS.get('kiosk')==='1';
+const JOIN=QS.get('join')==='1';
+const GENESIS=QS.get('genesis')==='1'; // the genesis animation + essay now live behind 'The idea'   // homepage CTA: skip genesis + onboarding, land on a playable canvas
 const SHOW_PREVIEW=QS.get('preview')==='1';
 function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
 function lsSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
@@ -1263,14 +1300,20 @@ function seedCanvas(){
   // held), never through a biased substrate. This keeps the raw ingredients
   // free so that complex, any-colour art can evolve by selection.
 
-  // Dark base colours — the canvas begins in near-darkness (neutral, no tint)
-  const DARK_BASE=[
-    '#080810','#09090f','#0a0a12','#0b0b14','#0c0c16',
-    '#08080e','#0a0910','#0c0b14','#0e0d16','#0d0c18',
-  ];
 
   for(let i=0;i<WT;i++){
-    // Base: near-black neutral
+    cells[i]={c:substrateColour(),s:0};
+  }
+}
+// One cell of the true random substrate (unchanged distribution: near-black base,
+// ~5% faint any-hue hints, small grain). Used for the start canvas AND for far cells
+// on Evolve, so "far cells fully random" means exactly this, with no hue privileged.
+const DARK_BASE=[
+  '#080810','#09090f','#0a0a12','#0b0b14','#0c0c16',
+  '#08080e','#0a0910','#0c0b14','#0e0d16','#0d0c18',
+];
+function substrateColour(){
+  {
     let base=rnd(DARK_BASE);
 
     // ~5% of pixels carry a faint full-spectrum hint — ANY hue, low lightness.
@@ -1283,14 +1326,10 @@ function seedCanvas(){
 
     const grain=(Math.random()-.5)*6; // small grain — mostly dark
     const[r,g,b]=h2r(base);
-    cells[i]={
-      c:r2h(
+    return r2h(
         Math.max(0,Math.min(255,Math.round(r+grain))),
         Math.max(0,Math.min(255,Math.round(g+grain))),
-        Math.max(0,Math.min(255,Math.round(b+grain)))
-      ),
-      s:0
-    };
+        Math.max(0,Math.min(255,Math.round(b+grain))));
   }
 }
 
@@ -1331,7 +1370,8 @@ function stabPct(){return stabCount()/WT;}
 // ═══════════════════════════════════════════════════════════════════
 const TOLERANCE_MAX = 0.08;   // >8% of canvas in one session = autoreactive
 const MIN_SPECIFIC   = 4;     // minimum cells for a valid selection
-const MAX_SCORE      = 10000; // cap to prevent runaway
+const MAX_SCORE      = 10000; // safety cap only; per-Evolve points are now small (see scoreGeneration)
+const FAR_RANDOM     = 0.10;  // share of far (uninfluenced) cells re-randomised per Evolve
 
 // Precision: how tightly did you select, weighted by how much survived
 // Returns 0–1. Small tight selections that fully persist = near 1.
@@ -1370,7 +1410,7 @@ function scoreGeneration(){
   if(userOwnedCells.size===0)return;
 
   const n=userOwnedCells.size;
-  const genDepth=Math.min(generation,20);
+  const genDepth=Math.min(Math.max(1,generation-genesisGenerations),20); // the visitor's own Evolves, not the wall's age
   const distMult=1+Math.log(genDepth+1);
 
   // Autoreactive check — penalise broad selectors
@@ -1399,8 +1439,10 @@ function scoreGeneration(){
   // Net delta this generation
   // Positive: precision × smallness × depth
   // Negative: released cells × distance (you were wrong and time proves it)
-  const posScore=prec*smallBonus*depthBonus*preserved*(1+stabBonus);
-  const negScore=released*distMult*0.4*(isAutoreactive?2:1);
+  // Points per Evolve are a quality measure of the selection (0–~60), not a cell count:
+  // main multiplied by the number of surviving cells, so any real lasso hit the 10,000 cap at once.
+  const posScore=10*prec*smallBonus*depthBonus*(1+stabBonus);
+  const negScore=10*(released/n)*distMult*0.4*(isAutoreactive?2:1);
   const delta=Math.round(posScore-negScore);
 
   // Update per-cell scores
@@ -1416,8 +1458,7 @@ function scoreGeneration(){
     }
   }
 
-  userScore=Math.min(MAX_SCORE,
-    Math.round(Array.from(userOwnedCells).reduce((s,i)=>s+affinityPerCell[i],0)));
+  userScore=Math.max(0,Math.min(MAX_SCORE,userScore+delta));
 
   generationLog.push({gen:generation,preserved,released,delta,
     cumulative:userScore,precision:Math.round(prec*100),
@@ -1525,17 +1566,22 @@ window.toggleReveal=function(){
 // GENERATION STEP
 // ═══════════════════════════════════════════════════════════════════
 const PALS={
-  love:['#cc0033','#dd1144','#ff3366','#ff6688','#ff99aa','#ffbbcc','#ffcc00','#ff8800','#aa1133','#660022'],
-  grief:['#1a1a2e','#2a2a40','#334455','#556677','#778899','#aabbcc','#e0e8f0'],
-  hope:['#ffee88','#ffcc00','#88ccff','#ffffff','#aaffaa','#ff8800'],
-  nature:['#1a5a08','#2a7a12','#338814','#55aa22','#aaccaa','#8b4513'],
-  joy:['#ff6600','#ff8800','#ffcc00','#ff4499','#66ccff','#88eeff'],
+  // Full spectrum, no red bias (Brett's engine rule). love is the default theme every newcomer
+  // sees: an even 12-hue wheel (main's table was 100% reds/pinks/oranges, which is what made
+  // the sparkle warm-heavy). Other themes: the full-spectrum tables Brett approved on 2026-10-18.
+  love:['#dd643c','#ddb43c','#b4dd3c','#64dd3c','#3cdd64','#3cddb4','#3cb4dd','#3c64dd','#643cdd','#b43cdd','#dd3cb4','#dd3c64'], // hues 15°,45°…345°: one per 30° of the wheel
+  grief:['#1a1a2e','#334455','#556677','#778899','#aabbcc','#e0e8f0','#994455','#aa6655','#aa8844','#889944','#558866','#448888','#445599','#775599','#995577'],
+  hope:['#ffee88','#ffcc00','#88ccff','#aaffaa','#ffffff','#ff6677','#ff88cc','#ff8800','#55cc55','#33bbaa','#4477ee','#9966ee','#dd55cc','#aa7744'],
+  nature:['#1a5a08','#338814','#55aa22','#aaccaa','#8b4513','#cc3322','#ee7799','#ee8822','#eecc33','#22aa88','#3399cc','#3355bb','#7744bb','#bb3388'],
+  joy:['#ff6600','#ff8800','#ffcc00','#ff4499','#66ccff','#ee2233','#aaee44','#55cc33','#22bb99','#3366ff','#9944ee','#dd33cc','#996633','#88eeff'],
 };
 function themePal(){
   const t=(document.getElementById('themeIn').value||'').toLowerCase();
   for(const[k,v] of Object.entries(PALS))if(t.includes(k))return v;
   let h=0;for(const c of t)h=(h*31+c.charCodeAt(0))&0xffff;
-  return Array.from({length:8},(_,i)=>`hsl(${(h*3+i*32)%360},60%,${38+i*5}%)`);
+  // free-text themes: 12 hues evenly round the wheel, starting at the theme's own hue (no bias)
+  const b=(h*3)%360;
+  return Array.from({length:12},(_,i)=>`hsl(${(b+i*30)%360},60%,${40+(i%4)*6}%)`);
 }
 function buildPool(){
   const tp=themePal(),pool=[];
@@ -1769,6 +1815,12 @@ function stepGen(){
     const s=cells[i].s;
     if(s===0){
       const rf=recogField[i];
+      // ENGINE (pilot): cells outside every influence field (rf===0) are fully random —
+      // each Evolve re-draws FAR_RANDOM of them from the substrate. Main let them drift
+      // 2%/gen toward the theme palette AND every locked colour on the canvas, a
+      // non-local pull that washed far pixels toward held colours (warm sparkle).
+      // Influence (rf>0: nearest strongest, fading with distance) is untouched below.
+      if(rf===0){if(Math.random()<FAR_RANDOM)cells[i].c=substrateColour();continue;}
       if(Math.random()>0.02+rf*0.55)continue;
       const roll=Math.random();
       if(rf>0.35&&roll<0.58){
@@ -1811,7 +1863,54 @@ function stepGen(){
 function nextGen(){
   // Snapshot before evolving so reveal shows pre-evolution state
   if(stabCount()>0&&generation===1) snapshotCurrentStabilisation();
+  pendingCells.clear();               // glow disappears on Evolve
   stepGen();renderAll();updateStats();archiveState();
+  if(userEra&&!guideRunning){ if(evolvesTracked++<30) track('evolve'); maybeAutoSave(); scheduleZoomOut(); }
+}
+// Brett (Dec 16): once a build is done, zoom back out so the visitor sees the whole canvas.
+// View only: nothing on the canvas changes. A new Evolve restarts the pause; any zoom, pan or
+// touch by the visitor cancels it.
+let zoomOutTimer=null, zoomOutRAF=null;
+const ZOOM_OUT_DELAY=1600, ZOOM_OUT_MS=1400;
+function cancelZoomOut(){ clearTimeout(zoomOutTimer); zoomOutTimer=null; if(zoomOutRAF){cancelAnimationFrame(zoomOutRAF);zoomOutRAF=null;} }
+function scheduleZoomOut(){
+  cancelZoomOut();
+  const fitZ=Math.min(vp.clientWidth/WW,vp.clientHeight/WH)*0.98;
+  if(zoom<=fitZ*1.02)return;
+  zoomOutTimer=setTimeout(()=>{zoomOutTimer=null;animateToFit();},ZOOM_OUT_DELAY);
+}
+function animateToFit(){
+  const vw=vp.clientWidth,vh=vp.clientHeight,z1=Math.min(vw/WW,vh/WH)*0.98,x1=(vw-WW*z1)/2,y1=(vh-WH*z1)/2;
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches){fit();return;}
+  const z0=zoom,x0=panX,y0=panY,t0=performance.now(),lz0=Math.log(z0);
+  (function frame(now){
+    const t=Math.min(1,(now-t0)/ZOOM_OUT_MS), e=t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
+    zoom=Math.exp(lz0+(Math.log(z1)-lz0)*e); panX=x0+(x1-x0)*e; panY=y0+(y1-y0)*e; applyXform();
+    if(t<1) zoomOutRAF=requestAnimationFrame(frame); else { zoomOutRAF=null; fit(); }
+  })(t0);
+}
+['wheel','pointerdown','touchstart'].forEach(ev=>vp.addEventListener(ev,cancelZoomOut,{passive:true,capture:true}));
+
+// Every Evolve after a lasso saves the visitor's held cells to the live wall
+// (throttled to one save per 15 s; later Evolves in that window are coalesced).
+let joinLassoed=false, trackedLasso=false, evolvesTracked=0, lastAutoSave=0, autoSaveTimer=null, toldWall=false;
+function showJoinHint(){const el=document.getElementById('joinHint');if(el)el.classList.add('show');}
+function hideJoinHint(){const el=document.getElementById('joinHint');if(el)el.classList.remove('show');}
+function maybeAutoSave(){
+  if(guideRunning||!userEra||!joinLassoed)return;
+  let any=false;for(const i of userOwnedCells){if(cells[i].s>0){any=true;break;}}
+  if(!any)return;
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer=setTimeout(doAutoSave, Math.max(0,15000-(Date.now()-lastAutoSave)));
+}
+async function doAutoSave(){
+  lastAutoSave=Date.now();
+  const r=await saveContribution('evolve');
+  if(r&&r.ok){
+    track('save');
+    if(!toldWall){toldWall=true;showToast('✦ Your choice has joined the live wall');}
+    hideFirstLine();
+  }else if(r&&r.status===429){ showToast('Saving paused for a few minutes'); }
 }
 
 let autoOn=false,autoT=null;
@@ -1876,44 +1975,19 @@ function renderAll(){
   ctx.putImageData(img,0,0);
 }
 
-function renderOvl(){
+// Glow shows ONLY on cells selected since the last Evolve (the selection in progress),
+// as pulsing pixel cells — no outline. Evolve clears it, so nothing translucent is left behind
+// (main kept tinting + outlining every cell the visitor ever held, forever).
+let pendingCells=new Set(), ovlLoop=false;
+function renderOvl(){ if(ovlLoop)return; ovlLoop=true; requestAnimationFrame(ovlFrame); }
+function ovlFrame(){
   octx.clearRect(0,0,WW,WH);
-
-  // Only draw overlay if the user has made their own selections.
-  // Before any lasso: canvas is completely unbiased — pure pixels, nothing highlighted.
-  // After lasso: only the USER's own selections are shown, never previous layers.
-  // Previous layers (bots + prior contributors) only visible via the Reveal toggle.
-  if(userOwnedCells.size > 0){
-    for(let i=0;i<WT;i++){
-      if(!userOwnedCells.has(i))continue; // only user's own cells
-      const s=cells[i].s;if(s===0)continue;
-      const score=affinityPerCell[i];
-      let alpha,col;
-      if(score>3){col=`rgba(74,170,106,`;alpha=Math.min(.32,0.08+score*.01);}
-      else{col=`rgba(220,196,128,`;alpha=s===1?.09:s===2?.17:.28;}
-      octx.fillStyle=col+alpha+')';
-      octx.fillRect((i%WC)*CS,Math.floor(i/WC)*CS,CS,CS);
-    }
-    // Pulsing boundary — only around user's own selections
-    const pulse=0.4+0.6*Math.sin(Date.now()/360);
-    octx.lineWidth=1;octx.beginPath();
-    for(let i=0;i<WT;i++){
-      if(!userOwnedCells.has(i)||cells[i].s===0)continue;
-      const s=cells[i].s;
-      const score=affinityPerCell[i];
-      const base=score>3?'rgba(74,170,106':'rgba(220,196,128';
-      const a=s===3?.7+.3*pulse:s===2?.55+.45*pulse:.4+.4*pulse;
-      octx.strokeStyle=`${base},${a})`;
-      const col=i%WC,row=Math.floor(i/WC),x=col*CS,y=row*CS;
-      if(row===0||!userOwnedCells.has((row-1)*WC+col)||cells[(row-1)*WC+col].s===0){octx.moveTo(x,y);octx.lineTo(x+CS,y);}
-      if(row===WR-1||!userOwnedCells.has((row+1)*WC+col)||cells[(row+1)*WC+col].s===0){octx.moveTo(x,y+CS);octx.lineTo(x+CS,y+CS);}
-      if(col===0||!userOwnedCells.has(row*WC+(col-1))||cells[row*WC+(col-1)].s===0){octx.moveTo(x,y);octx.lineTo(x,y+CS);}
-      if(col===WC-1||!userOwnedCells.has(row*WC+(col+1))||cells[row*WC+(col+1)].s===0){octx.moveTo(x+CS,y);octx.lineTo(x+CS,y+CS);}
-    }
-    octx.stroke();
+  if(pendingCells.size>0){
+    const pulse=0.5+0.5*Math.sin(Date.now()/360);
+    octx.fillStyle='rgba(255,236,170,'+(0.14+0.2*pulse).toFixed(3)+')';
+    for(const i of pendingCells){ if(cells[i].s>0) octx.fillRect((i%WC)*CS,Math.floor(i/WC)*CS,CS,CS); }
   }
-
-  requestAnimationFrame(renderOvl);
+  requestAnimationFrame(ovlFrame);
 }
 
 function refreshAffinityHud(){
@@ -2002,21 +2076,16 @@ function applyLasso(era){
     for(let c=minC;c<=maxC;c++){
       if(!ptInPoly(c*CS+CS/2,r*CS+CS/2,wp))continue;
       const i=r*WC+c;
-      if(era){if(cells[i].s>0){cells[i].s=0;userOwnedCells.delete(i);count++;}}
+      if(era){if(cells[i].s>0){cells[i].s=0;userOwnedCells.delete(i);pendingCells.delete(i);count++;}}
       else{
-        if(cells[i].s===0){cells[i].s=1;userOwnedCells.add(i);count++;}
-        else if(cells[i].s<3){cells[i].s++;upgraded++;count++;}
+        if(cells[i].s===0){cells[i].s=1;userOwnedCells.add(i);pendingCells.add(i);count++;}
+        else if(cells[i].s<3){cells[i].s++;userOwnedCells.add(i);pendingCells.add(i);upgraded++;count++;} // re-selecting refreshes (and counts as yours)
       }
     }
   }
-  if(!era&&count>0){
-    ctx.save();ctx.globalAlpha=upgraded>.3*count?.22:.15;
-    ctx.fillStyle=upgraded>.3*count?'#ffeeaa':'#e8d090';
-    ctx.fillRect(minC*CS,minR*CS,(maxC-minC+1)*CS,(maxR-minR+1)*CS);
-    ctx.restore();setTimeout(renderAll,200);
-  }
   updateStats();
 
+  if(!era&&count>0){joinLassoed=true;hideJoinHint();if(!guideRunning&&!trackedLasso){trackedLasso=true;track('lasso');}}
   if(era){
     showToast(`Released ${count.toLocaleString()} cells`);
   }else if(upgraded>0){
@@ -3360,14 +3429,18 @@ function getDeviceId(){
 }
 
 // ── Encode current canvas state for server ──
+function q5(v){return Math.min(31,Math.round(v*31/255));}   // option A (2026-10-19): round to nearest
+function x5(q){return (q<<3)|(q>>2);}                        // bit replication: 31→255, no darkening
+function rgbQ(r,g,b){return (q5(r)<<10)|(q5(g)<<5)|q5(b);}
+function qHex(q){return '#'+[x5((q>>10)&31),x5((q>>5)&31),x5(q&31)].map(v=>v.toString(16).padStart(2,'0')).join('');}
 function encodeForServer(){
   // Pack: high bit = stabilised, low 15 bits = quantised colour
   const arr = new Uint16Array(WT);
   for(let i=0;i<WT;i++){
     const c = cells[i].c||'#000000';
-    const r=parseInt(c.slice(1,3),16)>>3;
-    const g=parseInt(c.slice(3,5),16)>>3;
-    const b=parseInt(c.slice(5,7),16)>>3;
+    const r=q5(parseInt(c.slice(1,3),16));
+    const g=q5(parseInt(c.slice(3,5),16));
+    const b=q5(parseInt(c.slice(5,7),16));
     const q = ((r&31)<<10)|((g&31)<<5)|(b&31);
     arr[i] = (cells[i].s>0 ? 0x8000 : 0) | q;
   }
@@ -3386,9 +3459,9 @@ function decodeFromServer(b64){
     const arr=new Uint16Array(bytes.buffer);
     for(let i=0;i<Math.min(WT,arr.length);i++){
       const q=arr[i]&0x7FFF;
-      const r=((q>>10)&31)<<3;
-      const g=((q>>5)&31)<<3;
-      const b=(q&31)<<3;
+      const r=x5((q>>10)&31);
+      const g=x5((q>>5)&31);
+      const b=x5(q&31);
       cells[i]={
         c:'#'+[r,g,b].map(v=>v.toString(16).padStart(2,'0')).join(''),
         s:(arr[i]&0x8000)?1:0
@@ -3400,32 +3473,17 @@ function decodeFromServer(b64){
 
 // ── Save canvas to server, get share URL ──
 async function saveToServer(){
-  try{
-    const cellData = encodeForServer();
-    const res = await fetch(`${API}/canvas-save`, {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({
-        theme: normTheme(document.getElementById('themeIn').value),
-        generation,
-        parentId: currentShareId || null,
-        cellData,
-        contributorId: getDeviceId(),
-      })
-    });
-    if(!res.ok) throw new Error('HTTP '+res.status);
-    const data = await res.json();
-    // Build the share link from the domain the app is CURRENTLY running on,
-    // not the server's hardcoded value. This makes links work on
-    // germinal.pages.dev now and germinal.studio later — no code change
-    // needed when the domain moves.
-    const base = window.location.origin + window.location.pathname.replace(/\/[^/]*$/, '/');
-    currentShareUrl = `${base}app.html?c=${data.shareId}`;
-    return currentShareUrl;
-  }catch(e){
-    console.warn('Server save failed, using fallback:', e.message);
-    return null; // caller will use image fallback
+  const r=await saveContribution('share');
+  if(!r||!r.ok||!r.shareId){
+    if(r&&r.status===429)showToast(r.error||'Share limit reached, try again later');
+    else if(r===null&&userOwnedCells.size===0)showToast('Lasso something first, then share');
+    return null; // caller falls back to the image share
   }
+  track('share');
+  // Build the share link from the domain the app is CURRENTLY running on.
+  const base = window.location.origin + window.location.pathname.replace(/\/[^/]*$/, '/');
+  currentShareUrl = `${base}app.html?c=${r.shareId}`;
+  return currentShareUrl;
 }
 
 // ── Load canvas from server share ID ──
@@ -3435,8 +3493,11 @@ async function loadFromServer(shareId){
     if(!res.ok) throw new Error('HTTP '+res.status);
     const data = await res.json();
 
-    // Apply received canvas state
-    if(!decodeFromServer(data.cellData)) return false;
+    // Apply received canvas state: new shares are a compact patch laid over the live wall
+    if(data.format==='gc1'&&data.patch){
+      await startFromLive(data.theme||'love');
+      if(!(await applyPatch(data.patch))) return false;
+    }else if(!decodeFromServer(data.cellData)) return false;
     generation = data.generation||1;
     document.getElementById('themeIn').value = data.theme||'love';
     currentShareId = shareId;
@@ -3563,6 +3624,128 @@ The more precisely you select, the further your version travels. 🧬
 germinal.studio`;
 }
 
+// ═══════════════════════════════════════════════════════════════════
+// PILOT: live wall, compact saves, first visit, guide, light analytics
+// ═══════════════════════════════════════════════════════════════════
+let WALL=null;
+const wallReady=import('/lib/wall.js').then(m=>(WALL=m)).catch(e=>{console.warn('wall module',e&&e.message);return null;});
+const SESSION=(()=>{let v=null;try{v=sessionStorage.getItem('germ_ses');}catch(e){}
+  if(!v||!/^[a-z0-9]{16}$/.test(v)){v=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>'abcdefghijklmnopqrstuvwxyz0123456789'[b%36]).join('');try{sessionStorage.setItem('germ_ses',v);}catch(e){}}
+  return v;})();
+// First-party funnel counts only (no cookies, ids or personal data): see /privacy.
+function track(e){
+  try{
+    const body=JSON.stringify({e});
+    if(navigator.sendBeacon&&navigator.sendBeacon(API+'/event',new Blob([body],{type:'application/json'})))return;
+    fetch(API+'/event',{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive:true}).catch(()=>{});
+  }catch(x){}
+}
+// The visitor's contribution: their held cells (levels 1-3) plus the engine's own halo
+// around them (unheld cells within 6 cells, level 0). Everything else is random anyway.
+function buildContribution(){
+  const out=[],seen=new Set(),held=[];
+  for(const i of userOwnedCells){const s=cells[i].s;if(s>0){const[r,g,b]=h2r(cells[i].c);out.push({i,l:Math.min(3,s),q:rgbQ(r,g,b)});seen.add(i);held.push(i);}}
+  if(!out.length)return null;
+  const R=6,R2=R*R;let budget=Math.min(80000,held.length*10);
+  for(const i of held){
+    if(budget<=0)break;
+    const c=i%WC,r=(i/WC)|0;
+    for(let dy=-R;dy<=R&&budget>0;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;
+      for(let dx=-R;dx<=R;dx++){if(dx*dx+dy*dy>R2)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;
+        const ni=ny*WC+nx;if(seen.has(ni)||cells[ni].s>0)continue;seen.add(ni);
+        const[rr,gg,bb]=h2r(cells[ni].c);out.push({i:ni,l:0,q:rgbQ(rr,gg,bb)});if(--budget<=0)break;}}
+  }
+  return out;
+}
+async function saveContribution(kind){
+  try{
+    const W=WALL||await wallReady;if(!W)return null;
+    const list=buildContribution();if(!list)return null;
+    const res=await fetch(API+'/canvas-save',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({theme:normTheme(document.getElementById('themeIn').value),kind,patch:W.encodeContrib(list),session:SESSION,
+        parentId:kind==='share'?(currentShareId||null):null})});
+    const data=await res.json().catch(()=>({}));
+    return Object.assign({status:res.status},data,{ok:res.ok});
+  }catch(e){console.warn('save failed',e&&e.message);return null;}
+}
+// Everyone starts from the live wall (Oct 19 decision, option A): fresh random substrate,
+// then the wall's held cells at the stabilisation level their remaining hold earns.
+async function startFromLive(theme){
+  try{
+    const ctl=new AbortController();const t=setTimeout(()=>ctl.abort(),3500);
+    const r=await fetch(API+'/display-live?theme='+encodeURIComponent(theme),{signal:ctl.signal});
+    clearTimeout(t);if(!r.ok)return false;
+    const d=await r.json();
+    if(d&&d.format==='gw1'&&d.wall){
+      const W=WALL||await wallReady;const w=W&&W.decodeWall(d.wall);if(!w)return false;
+      seedCanvas();
+      for(const[i,c] of w.cells){cells[i].c=qHex(c.q);cells[i].s=W.holdToLevel(c.h);}
+      generation=Math.max(1,d.generation||1);return true;
+    }
+    if(d&&d.cellData&&decodeFromServer(d.cellData)){generation=Math.max(1,d.generation||1);return true;}
+  }catch(e){/* offline or no live wall yet */}
+  return false;
+}
+async function applyPatch(str){
+  const W=WALL||await wallReady;const p=W&&W.decodeContrib(str);if(!p)return false;
+  for(const c of p.cells){cells[c.i].c=qHex(c.q);if(c.l>0)cells[c.i].s=Math.max(cells[c.i].s,c.l);}
+  return true;
+}
+function showFirstLine(){if(lsGet('germinal_firstline_done'))return;const el=document.getElementById('firstLine');if(el)el.classList.add('show');}
+window.hideFirstLine=function(){const el=document.getElementById('firstLine');if(el&&el.classList.contains('show')){el.classList.remove('show');lsSet('germinal_firstline_done','1');}};
+// 'The idea': the original onboarding essay (and from it, the genesis animation), kept intact.
+window.openIdea=function(){
+  const el=document.getElementById('onboard');if(!el)return;
+  el.classList.remove('done');el.style.display='';el.style.opacity='1';el.style.pointerEvents='auto';
+  track('idea');
+};
+// Guided first lasso (~10 s, skippable, once): the real moves on the real engine,
+// then the canvas is put back exactly as it was and handed over.
+let guideRunning=false,guideAbort=false;
+const gwait=ms=>new Promise((res,rej)=>{const t0=Date.now();(function tick(){if(guideAbort)return rej(new Error('skip'));if(Date.now()-t0>=ms)return res();setTimeout(tick,40);})();});
+window.skipGuide=function(){guideAbort=true;};
+async function runGuide(){
+  if(guideRunning||!userEra)return;
+  guideRunning=true;guideAbort=false;
+  const snap=cells.map(c=>({c:c.c,s:c.s})),gen0=generation,arch0=archive.length,view0={zoom,panX,panY},tool0=tool;
+  const g=document.getElementById('guide'),stepEl=document.getElementById('guideStep');
+  const step=t=>{stepEl.textContent=t;};
+  const skipOnTouch=()=>{guideAbort=true;};
+  vp.addEventListener('pointerdown',skipOnTouch,{once:true});
+  g.classList.add('show');
+  try{
+    const w=vp.clientWidth,h=vp.clientHeight;
+    // aim at a real patch from the wall (densest held cluster near the middle), else the centre
+    let best=-1,bestScore=0;
+    for(let k=0;k<4000;k++){const i=(Math.random()*WT)|0;if(cells[i].s===0)continue;
+      const c=i%WC,r=(i/WC)|0;let n=0;for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){const nx=c+dx,ny=r+dy;if(nx>=0&&nx<WC&&ny>=0&&ny<WR&&cells[ny*WC+nx].s>0)n++;}
+      const sc=n-0.02*Math.hypot(c-WC/2,r-WR/2);if(sc>bestScore){bestScore=sc;best=i;}}
+    let cx=w/2,cy=h/2;
+    if(best>=0){cx=(best%WC)*CS*zoom+CS/2*zoom+panX;cy=((best/WC)|0)*CS*zoom+panY;
+      if(cx<w*0.15||cx>w*0.85||cy<h*0.2||cy>h*0.8){panX+=w/2-cx;panY+=h/2-cy;clamp();applyXform();cx=(best%WC)*CS*zoom+panX;cy=((best/WC)|0)*CS*zoom+panY;}}
+    step('1 · Zoom in on something that catches your eye');
+    const target=Math.max(zoom*3,2.5),f=Math.pow(target/zoom,1/30);
+    for(let k=0;k<30;k++){zoomAt(cx,cy,f);await gwait(40);}
+    step('2 · Draw a loop around it');
+    tool='lasso';const R=Math.min(w,h)*0.11;lassoPts=[];lassoActive=true;startAnim();
+    for(let k=0;k<=48;k++){const a=k/48*Math.PI*2;lassoPts.push({x:cx+Math.cos(a)*R*(1+0.12*Math.sin(3*a)),y:cy+Math.sin(a)*R*0.85});await gwait(45);}
+    lassoEnd();renderAll();await gwait(700);
+    step('3 · Evolve: what you held stays, nearby pixels lean toward it, far ones stay random');
+    const eb=document.getElementById('evoBtn');
+    for(let k=0;k<4;k++){if(eb)eb.classList.add('pulse');nextGen();await gwait(650);if(eb)eb.classList.remove('pulse');}
+    step('Your turn.');await gwait(1100);
+  }catch(e){/* skipped */}
+  vp.removeEventListener('pointerdown',skipOnTouch);
+  lassoActive=false;stopAnim();lassoPts=[];tool=tool0;
+  for(let i=0;i<WT;i++){cells[i].c=snap[i].c;cells[i].s=snap[i].s;}
+  generation=gen0;archive.length=arch0;
+  userOwnedCells=new Set();pendingCells.clear();affinityPerCell=new Float32Array(WT);userScore=0;generationLog=[];joinLassoed=false;
+  zoom=view0.zoom;panX=view0.panX;panY=view0.panY;clamp();applyXform();
+  renderAll();updateStats();refreshAffinityHud();
+  g.classList.remove('show');guideRunning=false;lsSet('germinal_guided','1');
+  track(guideAbort?'guide_skip':'guide_done');
+}
+
 // BOOT
 // ═══════════════════════════════════════════════════════════════════
 fit();resizeLasso();
@@ -3578,13 +3761,14 @@ document.getElementById('onboard').addEventListener('click',function onceOnly(e)
 });
 
 // If onboarding already seen, skip it
-if(localStorage.getItem('la_onboarded')){
+if(localStorage.getItem('la_onboarded') || !GENESIS){
   document.getElementById('onboard').classList.add('done');
 }
+track('visit');
 
 // Check if this is a share link — if so, load canvas and skip genesis
 checkShareUrl().then(isShare => {
-  if(!isShare && (KIOSK || lsGet('germinal_genesis_seen'))){
+  if(!isShare && !GENESIS){
     quickStart();
   } else if(!isShare){
     // Fresh canvas — start genesis immediately.
@@ -3607,6 +3791,7 @@ checkShareUrl().then(isShare => {
     renderOvl();updatePropHUD && updatePropHUD();
     archiveState();
     showToast('Zoom in · Lasso what resonates · Evolve');
+    showFirstLine();
   }
 }).catch(err=>{
   // checkShareUrl failed (e.g. network) — fall back to genesis
@@ -3624,18 +3809,12 @@ checkShareUrl().then(isShare => {
 async function quickStart(){
   document.getElementById('simPanel').classList.add('done');
   document.getElementById('onboard').classList.add('done');
-  let loaded=false;
-  try{
-    const ctl=new AbortController();const t=setTimeout(()=>ctl.abort(),2500);
-    const theme=normTheme(document.getElementById('themeIn').value);
-    const r=await fetch(`${API}/display-live?theme=${encodeURIComponent(theme)}`,{signal:ctl.signal});
-    clearTimeout(t);
-    if(r.ok){const d=await r.json();
-      if(d&&d.cellData&&decodeFromServer(d.cellData)){generation=Math.max(1,d.generation||1);loaded=true;}}
-  }catch(e){/* offline or no live canvas yet — fall back to local priming */}
+  const loaded=await startFromLive(normTheme(document.getElementById('themeIn').value));
   if(!loaded){for(let k=0;k<30;k++){stepGenFast();if(k%5===4)await new Promise(r=>setTimeout(r,0));}}
   renderAll();beginUserEra();
-  showToast(KIOSK?'Drag to lasso what resonates · then press Evolve':'Welcome back — Zoom · Lasso · Evolve');
+  if(KIOSK) showToast('Drag to lasso what resonates · then press Evolve');
+  showFirstLine();
+  if(!KIOSK && !lsGet('germinal_guided')) setTimeout(runGuide, 600);
 }
 
 // Kiosk: return to a fresh canvas after 90s with no interaction

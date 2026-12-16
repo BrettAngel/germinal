@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Privacy · Germinal</title>
-<meta name="description" content="What Germinal stores: shared canvas images and lineage. No accounts, no cookies, no trackers.">
+<meta name="description" content="What Germinal stores: the pixels you choose, anonymously. No accounts, no cookies, no third-party trackers.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Courier+Prime:ital@0;1&display=swap" rel="stylesheet">
 <style>
@@ -55,48 +56,50 @@ footer a:hover,footer a:focus{color:var(--gold);}
 <main>
   <div class="eye">Privacy</div>
   <h1>What Germinal stores.</h1>
-  <p class="lede">Short version: there are no accounts, no names, no email sign-up, no cookies set by Germinal and no advertising or analytics trackers. When you share a canvas, we store the picture and how it connects to other canvases. That's about it.</p>
+  <p class="lede">Short version: Germinal is an experiment. There are no accounts, no names, no email sign-up, no cookies set by Germinal and no advertising or third-party analytics. When you press Evolve, the pixels you chose join the shared live wall, stored anonymously. That's about it.</p>
 
-  <h2>When you share a canvas</h2>
-  <p>Using the canvas and pressing Evolve happens entirely on your device. Nothing is sent to us until you press <b>Share</b>. At that point, your browser sends us:</p>
+  <h2>When you press Evolve</h2>
+  <p>Zooming and lassoing happen entirely on your device. When you press <b>Evolve</b> after a selection, your browser sends us a small record of your choice so it can join the live wall:</p>
   <table>
     <thead><tr><th scope="col">What</th><th scope="col">What it is</th></tr></thead>
     <tbody>
-      <tr><td>The canvas image</td><td>The colour of every pixel, and whether each pixel is held by a selection.</td></tr>
-      <tr><td>The theme</td><td>The theme word or words for the canvas, such as “love”. Only lowercase letters, numbers, spaces and hyphens are kept.</td></tr>
-      <tr><td>The generation number</td><td>How many generations the canvas has been through.</td></tr>
-      <tr><td>Lineage</td><td>If you opened someone's share link first, the ID of the canvas you started from, so we can tell how canvases branch from each other.</td></tr>
-      <tr><td>A random device ID</td><td>A random code such as <code>dev_4k9x2m7q1b</code>, created by your browser the first time you share and kept in its local storage. It isn't linked to your name, email, phone number or any account. It just lets us tell that several shares came from the same browser. Clearing this site's data in your browser removes it from your device.</td></tr>
+      <tr><td>Your chosen pixels</td><td>The position and colour of the pixels you held, how many times you refined them, and the pixels right around them. Not the rest of your canvas.</td></tr>
+      <tr><td>The theme</td><td>The theme word or words, such as “love”. Only lowercase letters, numbers, spaces and hyphens are kept.</td></tr>
+      <tr><td>An anonymous daily tag</td><td>To stop spam, our server turns your connection's IP address and a random code for your browser tab into a scrambled tag, using a key that changes every day. The IP address itself is never stored, and tags from different days can't be linked or reversed.</td></tr>
     </tbody>
   </table>
-  <p>We also record when the canvas was saved, give it a short share ID (the code in the share link) and count how many times its share link has been opened. The image shows which pixels are held, but not who selected them. Your affinity score and your share message aren't sent to us.</p>
-  <p>The latest shared canvas for each theme is shown on the <a href="/live">live display</a>, and anyone with a share link can open that canvas. Treat a shared canvas as public. The device ID isn't shown to other visitors.</p>
+  <p>We also record when it was saved. On the wall, each choice slowly fades: tight, refined selections last longer, broad ones fade within hours, and re-selecting a patch refreshes it. The record of each Evolve is deleted after 7 days.</p>
+
+  <h2>When you share a canvas</h2>
+  <p>Pressing <b>Share</b> stores the same kind of record under a short share ID (the code in the share link), plus, if you opened someone's share link first, the ID of the canvas you started from. We count how many times a share link is opened. Anyone with the link can open it, so treat a shared canvas as public. Your affinity score and your share message aren't sent to us.</p>
+
+  <h2>Counting visits</h2>
+  <p>To see whether the experiment works, our server counts a few anonymous events per day: a visit, a first lasso, an Evolve, a save, a share and whether the short guide was finished or skipped. Each event only adds 1 to a daily total. Nothing about you or your device is stored with it.</p>
 
   <h2>Stored in your browser</h2>
-  <p>Germinal uses your browser's local storage (not cookies) to remember a few things on your device:</p>
+  <p>Germinal uses your browser's storage (not cookies) to remember a few things on your device:</p>
   <ul>
-    <li>the random device ID above (only once you've shared);</li>
-    <li>whether you've already seen the intro, the opening genesis and the instructions, so they aren't shown every time;</li>
-    <li>on the live display, a copy of the last canvas it received, so the screen still has something to show if the connection drops.</li>
+    <li>whether you've already seen the short guide, the first-visit note, the intro and the genesis, so they aren't shown every time;</li>
+    <li>a random code for the current tab (removed when you close it), used only for the anonymous daily tag above;</li>
+    <li>on the live display, a copy of the last wall it received, so the screen still has something to show if the connection drops.</li>
   </ul>
-  <p>Apart from the device ID when you share, none of this is sent to us.</p>
 
   <h2>Other services involved</h2>
   <p>Like any website, Germinal relies on a few other companies. They receive your IP address and normal browser details when your device connects to them.</p>
   <ul>
     <li><b>Cloudflare</b> hosts the site and runs the small server code that saves and loads canvases. On the live display it also serves the code that draws the QR code (from <code>cdnjs.cloudflare.com</code>).</li>
-    <li><b>Supabase</b> is the database where shared canvases are stored. Your browser never connects to it directly; our server code on Cloudflare does.</li>
+    <li><b>Supabase</b> is the database where the wall and shared canvases are stored. Your browser never connects to it directly; our server code on Cloudflare does.</li>
     <li><b>Google Fonts</b> provides the typefaces, so your browser downloads them from Google.</li>
   </ul>
   <p>Our own code doesn't store IP addresses. Cloudflare and Supabase handle requests under their own privacy policies.</p>
   <p>If you use the share buttons for WhatsApp, Messages or email, they open that app on your device with a message already written. Nothing is sent until you send it yourself, and we don't see who you send it to. “Save canvas image” downloads a picture to your device and sends nothing to us.</p>
 
   <h2>How long we keep it, and removal</h2>
-  <p>Shared canvases are kept so their links and lineage keep working. There's currently no automatic deletion. If you'd like a canvas you shared taken down, email <a href="mailto:hello@germinal.studio">hello@germinal.studio</a> with its share link. On request, we hide that canvas from public view and replace its image with a blank placeholder. Its place in the lineage is kept, and canvases that grew from it keep their own pixels.</p>
+  <p>Evolve records are deleted after 7 days; their pixels fade from the wall on their own. Shared canvases are kept so their links keep working. If you'd like a canvas you shared taken down, email <a href="mailto:hello@germinal.studio">hello@germinal.studio</a> with its share link.</p>
 
   <h2>Changes</h2>
-  <p>If what we collect changes, for example if analytics are added, we'll update this page first.</p>
-  <p class="small">Last updated: October 2026.</p>
+  <p>If what we collect changes, we'll update this page first.</p>
+  <p class="small">Last updated: December 2026.</p>
 </main>
 
 <footer>
