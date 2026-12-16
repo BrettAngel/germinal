@@ -14,10 +14,10 @@ export async function onRequestGet(context){
   const headers = corsHeaders(request, { 'Cache-Control': isNow ? 'public, max-age=30' : 'public, max-age=86400, immutable' });
   const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), { status, headers: { ...headers, ...extra } });
   const t = validateTheme(new URL(request.url).searchParams.get('theme'));
-  if(!t.ok) return json({ error: t.error }, 400);
+  if(!t.ok) return json({ error: t.error }, 400, { 'Cache-Control': 'no-store' });
   const theme = t.value;
   const p = isNow ? null : parseSnapId(theme, id);
-  if(!isNow && !p) return json({ error: 'Invalid snapshot id' }, 400);
+  if(!isNow && !p) return json({ error: 'Invalid snapshot id' }, 400, { 'Cache-Control': 'no-store' });
   if(!env.SUPABASE_URL || !env.SUPABASE_SERVICE_KEY) return json({ error: 'Server not configured' }, 503);
   try{
     const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_KEY, { auth: { persistSession: false } });
