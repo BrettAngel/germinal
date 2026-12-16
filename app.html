@@ -1865,8 +1865,32 @@ function nextGen(){
   if(stabCount()>0&&generation===1) snapshotCurrentStabilisation();
   pendingCells.clear();               // glow disappears on Evolve
   stepGen();renderAll();updateStats();archiveState();
-  if(userEra&&!guideRunning){ if(evolvesTracked++<30) track('evolve'); maybeAutoSave(); }
+  if(userEra&&!guideRunning){ if(evolvesTracked++<30) track('evolve'); maybeAutoSave(); scheduleZoomOut(); }
 }
+// Brett (Dec 16): once a build is done, zoom back out so the visitor sees the whole canvas.
+// View only: nothing on the canvas changes. A new Evolve restarts the pause; any zoom, pan or
+// touch by the visitor cancels it.
+let zoomOutTimer=null, zoomOutRAF=null;
+const ZOOM_OUT_DELAY=1600, ZOOM_OUT_MS=1400;
+function cancelZoomOut(){ clearTimeout(zoomOutTimer); zoomOutTimer=null; if(zoomOutRAF){cancelAnimationFrame(zoomOutRAF);zoomOutRAF=null;} }
+function scheduleZoomOut(){
+  cancelZoomOut();
+  const fitZ=Math.min(vp.clientWidth/WW,vp.clientHeight/WH)*0.98;
+  if(zoom<=fitZ*1.02)return;
+  zoomOutTimer=setTimeout(()=>{zoomOutTimer=null;animateToFit();},ZOOM_OUT_DELAY);
+}
+function animateToFit(){
+  const vw=vp.clientWidth,vh=vp.clientHeight,z1=Math.min(vw/WW,vh/WH)*0.98,x1=(vw-WW*z1)/2,y1=(vh-WH*z1)/2;
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches){fit();return;}
+  const z0=zoom,x0=panX,y0=panY,t0=performance.now(),lz0=Math.log(z0);
+  (function frame(now){
+    const t=Math.min(1,(now-t0)/ZOOM_OUT_MS), e=t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
+    zoom=Math.exp(lz0+(Math.log(z1)-lz0)*e); panX=x0+(x1-x0)*e; panY=y0+(y1-y0)*e; applyXform();
+    if(t<1) zoomOutRAF=requestAnimationFrame(frame); else { zoomOutRAF=null; fit(); }
+  })(t0);
+}
+['wheel','pointerdown','touchstart'].forEach(ev=>vp.addEventListener(ev,cancelZoomOut,{passive:true,capture:true}));
+
 // Every Evolve after a lasso saves the visitor's held cells to the live wall
 // (throttled to one save per 15 s; later Evolves in that window are coalesced).
 let joinLassoed=false, trackedLasso=false, evolvesTracked=0, lastAutoSave=0, autoSaveTimer=null, toldWall=false;
