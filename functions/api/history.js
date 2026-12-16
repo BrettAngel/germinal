@@ -25,7 +25,11 @@ export async function onRequestGet(context){
       const { data: mk } = await supabase.from('mother_display').select('theme,generation').eq('theme', 'snapmeta:' + theme).maybeSingle();
       const { count: legacySaves } = await supabase.from('canvas_states').select('id', { count: 'exact', head: true }).neq('cell_data', '');
       const { data: lg } = await supabase.from('mother_display').select('theme,updated_at').eq('theme', theme).maybeSingle();
-      debug = { backfill: bf, marker: mk || null, legacySaves, legacyMaster: lg ? lg.updated_at : null };
+      const { data: cs } = await supabase.from('canvas_states').select('short_id,generation,created_at,contributor_id,stab_map,parent_id').order('created_at', { ascending: true }).limit(1000);
+      const kinds = {}; for(const c of cs || []){ const k = String(c.contributor_id || '').slice(0, 2) + '|' + String(c.stab_map || '').slice(0, 4); kinds[k] = (kinds[k] || 0) + 1; }
+      const { data: md } = await supabase.from('mother_display').select('theme,generation,updated_at');
+      debug = { backfill: bf, marker: mk || null, legacySaves, legacyMaster: lg ? lg.updated_at : null, saves: (cs || []).length, kinds,
+        first: cs && cs[0] && cs[0].created_at, last: cs && cs.length && cs[cs.length - 1].created_at, mother: (md || []).map(m => m.theme + ' g' + m.generation + ' ' + m.updated_at) };
     }
     const later = (async () => { await maybeBackfill(supabase, theme); await maybeSnapshot(supabase, theme); })();
     if(context.waitUntil) context.waitUntil(later); else await later;
