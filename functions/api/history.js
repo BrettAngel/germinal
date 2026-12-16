@@ -6,7 +6,6 @@ import { createClient } from '@supabase/supabase-js';
 import { validateTheme } from '../../lib/validate.js';
 import { corsHeaders, preflight, previewDetail } from '../../lib/guard.js';
 import { listSnapshots, maybeSnapshot, maybeBackfill, SNAP_EVERY_MIN } from '../../lib/snapshots.js';
-import { previewDetail } from '../../lib/guard.js';
 
 export async function onRequestGet(context){
   const { request, env } = context;
