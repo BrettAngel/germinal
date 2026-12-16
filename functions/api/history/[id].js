@@ -9,7 +9,7 @@ import { parseSnapId, currentWall } from '../../../lib/snapshots.js';
 
 export async function onRequestGet(context){
   const { request, env, params } = context;
-  const id = String(params.id || '');
+  let id = String(params.id || ''); try{ id = decodeURIComponent(id); }catch(e){}
   const isNow = id === 'now';
   const headers = corsHeaders(request, { 'Cache-Control': isNow ? 'public, max-age=30' : 'public, max-age=86400, immutable' });
   const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), { status, headers: { ...headers, ...extra } });
