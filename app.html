@@ -1635,6 +1635,7 @@ function buildRecogField(){
 // Skips recog field entirely — just pure stochastic colour drift.
 // ~10× faster than stepGen(). Used during the void before any selection.
 function stepGenFast(){
+  if(isBcell())return; // bcell: no genesis drift or theme-palette (hsl) injection; the colourful random start stays as seeded
   const tp=themePal();
   for(let i=0;i<WT;i++){
     if(cells[i].s>0)continue;         // skip stabilised cells
@@ -1795,6 +1796,7 @@ function stepCascade(ox, oy, radius, intensity){
 }
 
 function stepGenFast(){
+  if(isBcell())return; // bcell: no genesis drift or theme-palette (hsl) injection; the colourful random start stays as seeded
   const tp=themePal();
   for(let i=0;i<WT;i++){
     if(cells[i].s>0)continue;         // skip stabilised cells
@@ -1821,102 +1823,104 @@ function stepGenFast(){
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// B-CELL RULES (theme 'bcell' only; see germinal-audit RULES.md). Other themes are unchanged.
-//  1 random substrate = V(D)J diversity      5 clonal expansion near clones, nearest strongest
-//  2 only coloured cells bind                6 re-selection in a later Evolve promotes (GC cycles)
-//  3 affinity = focus x zoom x colour fit    7 big lassos need consolidated (level>=2) cells first
-//  4 bind / weak / anergy                    8 holds expire unless re-selected (death by neglect)
-//  9 only matured, coloured, own cells go to the wall (gw2)
+// B-CELL RULES v2 (theme 'bcell' only). Brett, Dec 17 12:57 PM: back to his original algorithm.
+//  1 A single pixel is the most favoured choice: it pulls the pixels around it toward its colour,
+//    nearest strongest, fading to nothing by 12 cells.
+//  2 Bigger lassos are allowed, but influence on the surroundings shrinks as the selection grows;
+//    what is inside mostly just gets held for that round.
+//  3 Cells that have converged toward their neighbours form a stable clump: protected from
+//    re-randomising, they fade only slowly, so they need not be re-lassoed every Evolve.
+//  Colourful full-spectrum random start (Brett, Dec 17 12:35 PM).
 // ═══════════════════════════════════════════════════════════════════
-const BC={N_IDEAL:1500,N_MAX:12000,Z_LO:0.5,Z_HI:1.5,A_BIND:0.5,A_WEAK:0.2,CONS:0.5,
-  TTL:[0,4,8,0],R:12,P_EXP:0.6,BLEND:1.0,MUT:10,ANERGY_RAND:0.5,COH_S2:0.18,COH_S3:0.22,HUE_W:30,CYCLES_S3:3};
-const bTtl=new Int16Array(WT),bSelGen=new Int32Array(WT),bSelCnt=new Uint8Array(WT),bAnergic=new Uint8Array(WT);
-const bNd=new Uint8Array(WT),bNear=new Int32Array(WT),bQ=new Int32Array(WT);
+const BC={R:12,P1:0.85,HOLD_SMALL:3,HOLD_BIG:2,SMALL:4,SIM_D:60,MATURE:0.5,STABLE_HOLD:2,STABLE_RAND:0.02,WALL_SIM:0.5};
+const bHold=new Uint8Array(WT),bSrc=new Uint8Array(WT),bRad=new Float32Array(WT),bPow=new Float32Array(WT),bSim=new Float32Array(WT);
+const bNd=new Float32Array(WT),bNear=new Int32Array(WT),bQ=new Int32Array(WT);
 function isBcell(){const el=document.getElementById('themeIn');return !!el&&normTheme(el.value)==='bcell';}
-function bReset(){bTtl.fill(0);bSelGen.fill(-1);bSelCnt.fill(0);bAnergic.fill(0);}
-function bHue(hex){const[r,g,b]=h2r(hex),M=Math.max(r,g,b),d=M-Math.min(r,g,b);if(!d)return 0;let h;if(M===r)h=((g-b)/d)%6;else if(M===g)h=(b-r)/d+2;else h=(r-g)/d+4;return(h*60+360)%360;}
-function bHueDist(a,b){const d=Math.abs(a-b)%360;return d>180?360-d:d;}
-function bColoured(hex){const[r,g,b]=h2r(hex);const mx=Math.max(r,g,b),mn=Math.min(r,g,b);return mx>=24&&mx-mn>=14;}
+function bReset(){bHold.fill(0);bSrc.fill(0);}
+function bRGB(hex){const[r,g,b]=h2r(hex);return(r<<16)|(g<<8)|b;}
+function bDist(a,b){return Math.hypot(((a>>16)&255)-((b>>16)&255),((a>>8)&255)-((b>>8)&255),(a&255)-(b&255));}
 function bGauss(){let u=0,v=0;while(!u)u=Math.random();while(!v)v=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+// local similarity: share of the 8 neighbours within SIM_D (RGB) of the cell
+function bLocalSim(i){
+  const c=i%WC,r=(i/WC)|0,me=bRGB(cells[i].c);let k=0,n=0;
+  for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;
+    for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;n++;if(bDist(me,bRGB(cells[ny*WC+nx].c))<=BC.SIM_D)k++;}}
+  return n?k/n:0;
+}
 function stepGenBcell(){
-  // 8. hold timers: germinal-centre cells not re-stimulated step down
-  for(let i=0;i<WT;i++){const s=cells[i].s;if(s===1||s===2){if(--bTtl[i]<=0){cells[i].s=s-1;bTtl[i]=BC.TTL[s-1];}}}
-  // nearest held colour within R (multi-source BFS, Chebyshev distance)
-  bNd.fill(255);let h=0,t=0;
-  for(let i=0;i<WT;i++)if(cells[i].s>0){bNd[i]=0;const[r,g,b]=h2r(cells[i].c);bNear[i]=(r<<16)|(g<<8)|b;bQ[t++]=i;}
-  while(h<t){const i=bQ[h++],d=bNd[i];if(d>=BC.R)continue;const c=i%WC,r=(i/WC)|0;
+  for(let i=0;i<WT;i++)bSim[i]=bLocalSim(i);
+  // multi-source Dijkstra-like spread from sources; cost = step / radius, so each source reaches only its own radius
+  bNd.fill(Infinity);let heap=[];
+  const push=(i,d)=>{heap.push([d,i]);let k=heap.length-1;while(k>0){const p=(k-1)>>1;if(heap[p][0]<=heap[k][0])break;[heap[p],heap[k]]=[heap[k],heap[p]];k=p;}};
+  const pop=()=>{const top=heap[0],last=heap.pop();if(heap.length){heap[0]=last;let k=0;for(;;){let l=2*k+1,r=l+1,m=k;if(l<heap.length&&heap[l][0]<heap[m][0])m=l;if(r<heap.length&&heap[r][0]<heap[m][0])m=r;if(m===k)break;[heap[m],heap[k]]=[heap[k],heap[m]];k=m;}}return top;};
+  for(let i=0;i<WT;i++)if(bSrc[i]&&bHold[i]>0){bNd[i]=0;bNear[i]=bRGB(cells[i].c);push(i,0);}
+  while(heap.length){const[d,i]=pop();if(d>bNd[i])continue;const c=i%WC,r=(i/WC)|0;
     for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;
-      for(let dx=-1;dx<=1;dx++){const nx=c+dx;if(nx<0||nx>=WC)continue;const j=ny*WC+nx;
-        if(bNd[j]>d+1){bNd[j]=d+1;bNear[j]=bNear[i];bQ[t++]=j;}}}}
+      for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;const j=ny*WC+nx;
+        const nd=d+((dx&&dy)?1.4142:1)/bRad[i];
+        if(nd<1&&nd<bNd[j]){bNd[j]=nd;bNear[j]=bNear[i];bPow[j]=bPow[i];bRad[j]=bRad[i];push(j,nd);}}}}
+  const cl=x=>Math.max(0,Math.min(255,Math.round(x)));
   for(let i=0;i<WT;i++){
-    const s=cells[i].s;
-    if(s>0){ // held: tiny somatic drift on level 1 only
-      if(s===1&&Math.random()<0.05){const[r,g,b]=h2r(cells[i].c);const cl=v=>Math.max(0,Math.min(255,Math.round(v)));
-        cells[i].c=r2h(cl(r+bGauss()*3),cl(g+bGauss()*3),cl(b+bGauss()*3));}
+    if(bHold[i]>0){ // held by a recent choice (inside the lasso, or a structurally stable clump cell)
+      if(--bHold[i]===0){bSrc[i]=0;cells[i].s=bSim[i]>=BC.MATURE?2:0;}
+      else cells[i].s=bSrc[i]?1:Math.max(cells[i].s,2);
       continue;}
-    if(bAnergic[i]){bAnergic[i]=0;if(Math.random()<BC.ANERGY_RAND){cells[i].c=randSubstrate();continue;}}
     const d=bNd[i];
-    if(d<=BC.R){ // 5. clonal expansion: copy the nearest clone's colour with mutation, fading with distance
-      const p=BC.P_EXP*Math.pow(1-d/(BC.R+1),2);
-      if(Math.random()<p){const v=bNear[i],cl=x=>Math.max(0,Math.min(255,Math.round(x)));
-        const[r0,g0,b0]=h2r(cells[i].c);
-        const r1=cl(((v>>16)&255)+bGauss()*BC.MUT),g1=cl(((v>>8)&255)+bGauss()*BC.MUT),b1=cl((v&255)+bGauss()*BC.MUT);
-        cells[i].c=r2h(cl(r0+(r1-r0)*BC.BLEND),cl(g0+(g1-g0)*BC.BLEND),cl(b0+(b1-b0)*BC.BLEND));continue;}
+    if(d<1){ // clonal expansion toward the choice: strongest nearest, fading with distance
+      const p=bPow[i]*BC.P1*Math.pow(1-d,2);
+      if(Math.random()<p){const v=bNear[i],[r0,g0,b0]=h2r(cells[i].c);
+        const r1=((v>>16)&255)+bGauss()*8,g1=((v>>8)&255)+bGauss()*8,b1=(v&255)+bGauss()*8,k=0.45+0.35*(1-d);
+        cells[i].c=r2h(cl(r0+(r1-r0)*k),cl(g0+(g1-g0)*k),cl(b0+(b1-b0)*k));
+        if(bLocalSim(i)>=BC.MATURE){cells[i].s=2;bHold[i]=BC.STABLE_HOLD;} // converged: structurally stable
+        continue;}
     }
-    if(Math.random()<FAR_RANDOM)cells[i].c=randSubstrate(); // 1. everything else stays random
+    const stable=cells[i].s>=2; // stability is earned only by cells a choice pulled toward it (above) or loaded from the wall
+    if(stable){ // protected clump: re-randomises only slowly
+      cells[i].s=bSim[i]>=BC.MATURE?Math.max(cells[i].s,2):0;
+      if(Math.random()<BC.STABLE_RAND){cells[i].c=randSubstrate();cells[i].s=0;}
+      continue;}
+    cells[i].s=0;
+    if(Math.random()<FAR_RANDOM)cells[i].c=randSubstrate(); // distant cells stay random
   }
   generation++;
   scoreGeneration();
 }
-function applyLassoBcell(){
-  const wp=lassoPts.map(p=>({x:(p.x-panX)/zoom,y:(p.y-panY)/zoom}));
-  const wxs=wp.map(p=>p.x),wys=wp.map(p=>p.y);
-  const minC=Math.max(0,Math.floor(Math.min(...wxs)/CS)),maxC=Math.min(WC-1,Math.ceil(Math.max(...wxs)/CS));
-  const minR=Math.max(0,Math.floor(Math.min(...wys)/CS)),maxR=Math.min(WR-1,Math.ceil(Math.max(...wys)/CS));
-  const all=[],br=[];
-  for(let r=minR;r<=maxR;r++)for(let c=minC;c<=maxC;c++){if(!ptInPoly(c*CS+CS/2,r*CS+CS/2,wp))continue;const i=r*WC+c;all.push(i);if(bColoured(cells[i].c))br.push(i);}
-  const n=br.length;
-  if(n<4){showToast(all.length?'No coloured pixels there to bind':'');return;}
-  // 3. affinity = focus x zoom x colour fit
-  // Colour match (Brett, Dec 17): against the patch's most common colour = its dominant hue.
-  // Dominant hue = the hue (of a coloured cell) with most coloured cells within +/-BC.HUE_W degrees.
-  // coh = share of the patch's coloured cells within +/-BC.HUE_W of that hue (random noise ~0.2-0.3).
-  const hues=br.map(i=>bHue(cells[i].c));
-  let domH=0,domK=-1;for(const h0 of hues){let k=0;for(const h1 of hues)if(bHueDist(h0,h1)<=BC.HUE_W)k++;if(k>domK){domK=k;domH=h0;}}
-  const coh=domK/n;
-  const bMatch=i=>bHueDist(bHue(cells[i].c),domH)<=BC.HUE_W;   // a cell of the dominant colour
-  let f=n<=BC.N_IDEAL?1:n>=BC.N_MAX?0:1-(n-BC.N_IDEAL)/(BC.N_MAX-BC.N_IDEAL);
-  let cons=0;for(const i of br)if(cells[i].s>=2)cons++;cons/=n;
-  if(n>BC.N_IDEAL&&cons<BC.CONS)f*=0.5;                        // 7. consolidate before breadth
-  const z=Math.max(0,Math.min(1,(zoom-BC.Z_LO)/(BC.Z_HI-BC.Z_LO)));
-  const A=f*z*(0.5+0.5*coh);
-  let bound=0,promoted=0;
-  if(A>=BC.A_BIND){                                             // 4. bind
-    for(const i of br){const s=cells[i].s,fresh=bSelGen[i]!==generation;
-      if(s===0){cells[i].s=1;bTtl[i]=BC.TTL[1];bound++;}
-      else if(fresh){                                            // 6. germinal-centre cycle
-        if(s===1&&coh>=BC.COH_S2&&bMatch(i)){cells[i].s=2;bTtl[i]=BC.TTL[2];promoted++;}
-        else if(s===2&&bSelCnt[i]>=BC.CYCLES_S3&&coh>=BC.COH_S3&&bMatch(i)){cells[i].s=3;promoted++;}
-        else if(s<3)bTtl[i]=BC.TTL[s];
-      }
-      if(fresh){bSelGen[i]=generation;bSelCnt[i]=Math.min(255,bSelCnt[i]+1);}
-      userOwnedCells.add(i);pendingCells.add(i);}
-    showToast(promoted?('Refined '+promoted.toLocaleString()+' — affinity maturation'):(bound.toLocaleString()+' cells bound ✦'));
-  }else if(A>=BC.A_WEAK){                                       // weak binding: held for one Evolve
-    for(const i of br){if(cells[i].s===0){cells[i].s=1;bTtl[i]=1;bound++;}userOwnedCells.add(i);pendingCells.add(i);}
-    showToast('Weak binding — zoom in and circle a smaller patch');
-  }else{                                                        // anergy: broad / zoomed-out grab
-    for(const i of all){bAnergic[i]=1;if(userOwnedCells.has(i)&&(cells[i].s===1||cells[i].s===2)){cells[i].s--;bTtl[i]=BC.TTL[cells[i].s];}}
-    showToast(z<1?'Too far out — no binding. Zoom in and circle a few coloured pixels':'Too broad — no binding. Circle a smaller patch');
-    updateStats();return;
+function applyLassoBcell(tap){
+  let all=[];
+  if(tap){
+    const p=lassoPts[0],wx=(p.x-panX)/zoom,wy=(p.y-panY)/zoom;
+    const c=Math.floor(wx/CS),r=Math.floor(wy/CS);
+    if(c>=0&&r>=0&&c<WC&&r<WR)all=[r*WC+c];
+  }else{
+    const wp=lassoPts.map(p=>({x:(p.x-panX)/zoom,y:(p.y-panY)/zoom}));
+    const wxs=wp.map(p=>p.x),wys=wp.map(p=>p.y);
+    const minC=Math.max(0,Math.floor(Math.min(...wxs)/CS)),maxC=Math.min(WC-1,Math.ceil(Math.max(...wxs)/CS));
+    const minR=Math.max(0,Math.floor(Math.min(...wys)/CS)),maxR=Math.min(WR-1,Math.ceil(Math.max(...wys)/CS));
+    for(let r=minR;r<=maxR;r++)for(let c=minC;c<=maxC;c++)if(ptInPoly(c*CS+CS/2,r*CS+CS/2,wp))all.push(r*WC+c);
+  }
+  const n=all.length;if(!n)return;
+  // specificity: influence shrinks with selection size (1 cell: radius 12, full strength)
+  const size=1/Math.sqrt(n);
+  const rad=Math.max(1.5,BC.R*Math.pow(n,-0.25)),pow=Math.pow(n,-0.3);
+  for(const i of all){
+    bSrc[i]=1;bRad[i]=rad;bPow[i]=pow;bHold[i]=Math.max(bHold[i],n<=BC.SMALL?BC.HOLD_SMALL:BC.HOLD_BIG);
+    cells[i].s=Math.max(cells[i].s,1);userOwnedCells.add(i);pendingCells.add(i);
   }
   updateStats();
-  if(bound+promoted>0){joinLassoed=true;hideJoinHint();if(!guideRunning&&!trackedLasso){trackedLasso=true;track('lasso');}}
+  joinLassoed=true;hideJoinHint();if(!guideRunning&&!trackedLasso){trackedLasso=true;track('lasso');}
+  showToast(n===1?'1 pixel chosen — it shapes the cells around it':n<=BC.SMALL?(n+' pixels chosen'):(n.toLocaleString()+' cells held — smaller choices shape more around them'));
 }
-// 9. Only matured (level >= 2), coloured cells the visitor selected; no halo.
+// Wall: only stable, matured cells around this visitor's choices (clump cells that converged), plus held choices that sit in a stable clump.
 function buildContributionBcell(){
-  const out=[];
-  for(const i of userOwnedCells){const s=cells[i].s;if(s>=2&&bColoured(cells[i].c)){const[r,g,b]=h2r(cells[i].c);out.push({i,l:Math.min(3,s),q:rgbQ(r,g,b)});}}
+  const out=[],seen=new Set();
+  const add=(i,l)=>{if(seen.has(i))return;seen.add(i);const[r,g,b]=h2r(cells[i].c);out.push({i,l,q:rgbQ(r,g,b)});};
+  for(const i of userOwnedCells){
+    if(bLocalSim(i)>=BC.WALL_SIM)add(i,3);
+    const c=i%WC,r=(i/WC)|0;
+    for(let dy=-BC.R;dy<=BC.R;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;
+      for(let dx=-BC.R;dx<=BC.R;dx++){const nx=c+dx;if(nx<0||nx>=WC||Math.hypot(dx,dy)>BC.R)continue;const j=ny*WC+nx;
+        if(cells[j].s>=2&&bLocalSim(j)>=BC.WALL_SIM)add(j,2);}}
+  }
   return out.length?out:null;
 }
 
@@ -2175,9 +2179,9 @@ function ptInPoly(px,py,poly){
   }return inside;
 }
 
-function applyLasso(era){
-  if(lassoPts.length<4)return;
-  if(!era&&isBcell()){applyLassoBcell();return;}
+function applyLasso(era,tap){
+  if(lassoPts.length<4&&!tap)return;
+  if(!era&&isBcell()){applyLassoBcell(tap);return;}
   const wp=lassoPts.map(p=>({x:(p.x-panX)/zoom,y:(p.y-panY)/zoom}));
   const wxs=wp.map(p=>p.x),wys=wp.map(p=>p.y);
   const minC=Math.max(0,Math.floor(Math.min(...wxs)/CS));
@@ -2244,6 +2248,7 @@ function lassoMove(vx,vy){
 function lassoEnd(){
   if(!lassoActive)return;lassoActive=false;stopAnim();
   if(lassoPts.length>4){applyLasso(tool==='era');renderAll();}
+  else if(isBcell()&&tool==='lasso'&&lassoPts.length>=1&&Math.hypot(lassoPts[lassoPts.length-1].x-lassoPts[0].x,lassoPts[lassoPts.length-1].y-lassoPts[0].y)<8){applyLasso(false,true);renderAll();} // bcell: a tap picks one pixel
   lassoPts=[];
 }
 
@@ -3794,7 +3799,7 @@ async function startFromLive(theme){
       const W=WALL||await wallReady;const w=W&&W.decodeWall(d.wall);if(!w)return false;
       seedCanvas();bReset();
       const bc=w.v===2&&W.holdToLevelBcell;
-      for(const[i,c] of w.cells){cells[i].c=qHex(c.q);cells[i].s=bc?W.holdToLevelBcell(c.h):W.holdToLevel(c.h);if(bc&&cells[i].s===2)bTtl[i]=BC.TTL[2];}
+      for(const[i,c] of w.cells){cells[i].c=qHex(c.q);cells[i].s=bc?W.holdToLevelBcell(c.h):W.holdToLevel(c.h);if(bc)bHold[i]=BC.STABLE_HOLD;}
       generation=Math.max(1,d.generation||1);return true;
     }
     if(d&&d.cellData&&decodeFromServer(d.cellData)){generation=Math.max(1,d.generation||1);return true;}
