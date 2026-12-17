@@ -1829,11 +1829,13 @@ function stepGenFast(){
 //  9 only matured, coloured, own cells go to the wall (gw2)
 // ═══════════════════════════════════════════════════════════════════
 const BC={N_IDEAL:1500,N_MAX:12000,Z_LO:0.5,Z_HI:1.5,A_BIND:0.5,A_WEAK:0.2,CONS:0.5,
-  TTL:[0,4,8,0],R:12,P_EXP:0.6,BLEND:1.0,MUT:10,ANERGY_RAND:0.5,COH_S2:0.4,COH_S3:0.5,CYCLES_S3:3};
+  TTL:[0,4,8,0],R:12,P_EXP:0.6,BLEND:1.0,MUT:10,ANERGY_RAND:0.5,COH_S2:0.18,COH_S3:0.22,HUE_W:30,CYCLES_S3:3};
 const bTtl=new Int16Array(WT),bSelGen=new Int32Array(WT),bSelCnt=new Uint8Array(WT),bAnergic=new Uint8Array(WT);
 const bNd=new Uint8Array(WT),bNear=new Int32Array(WT),bQ=new Int32Array(WT);
 function isBcell(){const el=document.getElementById('themeIn');return !!el&&normTheme(el.value)==='bcell';}
 function bReset(){bTtl.fill(0);bSelGen.fill(-1);bSelCnt.fill(0);bAnergic.fill(0);}
+function bHue(hex){const[r,g,b]=h2r(hex),M=Math.max(r,g,b),d=M-Math.min(r,g,b);if(!d)return 0;let h;if(M===r)h=((g-b)/d)%6;else if(M===g)h=(b-r)/d+2;else h=(r-g)/d+4;return(h*60+360)%360;}
+function bHueDist(a,b){const d=Math.abs(a-b)%360;return d>180?360-d:d;}
 function bColoured(hex){const[r,g,b]=h2r(hex);const mx=Math.max(r,g,b),mn=Math.min(r,g,b);return mx>=24&&mx-mn>=14;}
 function bGauss(){let u=0,v=0;while(!u)u=Math.random();while(!v)v=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
 function stepGenBcell(){
@@ -1876,9 +1878,13 @@ function applyLassoBcell(){
   const n=br.length;
   if(n<4){showToast(all.length?'No coloured pixels there to bind':'');return;}
   // 3. affinity = focus x zoom x colour fit
-  let mr=0,mg=0,mb=0;for(const i of br){const[r,g,b]=h2r(cells[i].c);mr+=r;mg+=g;mb+=b;}mr/=n;mg/=n;mb/=n;
-  let md=0;for(const i of br){const[r,g,b]=h2r(cells[i].c);md+=Math.hypot(r-mr,g-mg,b-mb);}
-  const coh=1-Math.min(1,md/n/120);
+  // Colour match (Brett, Dec 17): against the patch's most common colour = its dominant hue.
+  // Dominant hue = the hue (of a coloured cell) with most coloured cells within +/-BC.HUE_W degrees.
+  // coh = share of the patch's coloured cells within +/-BC.HUE_W of that hue (random noise ~0.2-0.3).
+  const hues=br.map(i=>bHue(cells[i].c));
+  let domH=0,domK=-1;for(const h0 of hues){let k=0;for(const h1 of hues)if(bHueDist(h0,h1)<=BC.HUE_W)k++;if(k>domK){domK=k;domH=h0;}}
+  const coh=domK/n;
+  const bMatch=i=>bHueDist(bHue(cells[i].c),domH)<=BC.HUE_W;   // a cell of the dominant colour
   let f=n<=BC.N_IDEAL?1:n>=BC.N_MAX?0:1-(n-BC.N_IDEAL)/(BC.N_MAX-BC.N_IDEAL);
   let cons=0;for(const i of br)if(cells[i].s>=2)cons++;cons/=n;
   if(n>BC.N_IDEAL&&cons<BC.CONS)f*=0.5;                        // 7. consolidate before breadth
@@ -1889,8 +1895,8 @@ function applyLassoBcell(){
     for(const i of br){const s=cells[i].s,fresh=bSelGen[i]!==generation;
       if(s===0){cells[i].s=1;bTtl[i]=BC.TTL[1];bound++;}
       else if(fresh){                                            // 6. germinal-centre cycle
-        if(s===1&&coh>=BC.COH_S2){cells[i].s=2;bTtl[i]=BC.TTL[2];promoted++;}
-        else if(s===2&&bSelCnt[i]>=BC.CYCLES_S3&&coh>=BC.COH_S3){cells[i].s=3;promoted++;}
+        if(s===1&&coh>=BC.COH_S2&&bMatch(i)){cells[i].s=2;bTtl[i]=BC.TTL[2];promoted++;}
+        else if(s===2&&bSelCnt[i]>=BC.CYCLES_S3&&coh>=BC.COH_S3&&bMatch(i)){cells[i].s=3;promoted++;}
         else if(s<3)bTtl[i]=BC.TTL[s];
       }
       if(fresh){bSelGen[i]=generation;bSelCnt[i]=Math.min(255,bSelCnt[i]+1);}
