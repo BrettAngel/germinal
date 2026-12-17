@@ -1837,7 +1837,7 @@ const bHold=new Uint8Array(WT),bSrc=new Uint8Array(WT),bRad=new Float32Array(WT)
 const bNd=new Float32Array(WT),bNear=new Int32Array(WT),bQ=new Int32Array(WT);
 // picks made since the last Evolve (Brett, Dec 17 1:22 PM): outlines stay visible until Evolve; nearby small picks gently bridge
 let bPicks=[],bOutlines=[];
-const BB={SMALL_MAX:40,D_MIN:2,D_MAX:26,P:0.45,K:0.35,WIDTH:1.6};
+const BB={SMALL_MAX:40,D_MIN:2,D_MAX:26,P:0.25,K:0.22,WIDTH:1.4};
 function isBcell(){const el=document.getElementById('themeIn');return !!el&&normTheme(el.value)==='bcell';}
 function bReset(){bHold.fill(0);bSrc.fill(0);bPicks=[];bOutlines=[];}
 // Bridge between nearby small picks: cells close to the straight line joining two picks are gently pulled toward the
@@ -2140,7 +2140,7 @@ function ovlFrame(){
   if(bOutlines.length){ // bcell: every pick's lasso line stays visible until Evolve
     octx.save();octx.lineJoin='round';octx.lineCap='round';
     const trace=()=>{for(const o of bOutlines){octx.beginPath();
-      if(o.tap!==undefined){const x=(o.tap%WC)*CS,y=((o.tap/WC)|0)*CS,m=2/zoom;octx.rect(x-m,y-m,CS+2*m,CS+2*m);}
+      if(o.tap!==undefined){const x=(o.tap%WC)*CS,y=((o.tap/WC)|0)*CS,m=Math.max(2/zoom,5/zoom-CS/2);octx.rect(x-m,y-m,CS+2*m,CS+2*m);} // at least ~10 screen px wide when zoomed out
       else{o.pts.forEach((p,k)=>k?octx.lineTo(p.x,p.y):octx.moveTo(p.x,p.y));octx.closePath();}
       octx.stroke();}};
     octx.setLineDash([]);octx.strokeStyle='rgba(10,8,20,.75)';octx.lineWidth=4.5/zoom;trace();   // dark backing so the line reads on any colour
@@ -2281,6 +2281,8 @@ function lassoStart(vx,vy){
   lassoPts=[{x:vx,y:vy}];lassoActive=true;startAnim();
   if(tool==='era'){
     showHint('Draw to release',1800);
+  }else if(isBcell()){
+    // bcell: no hints while drawing (they can cover picks); the pick outlines show what is selected
   }else{
     const z=Math.round(zoom*100);
     if(z<120) showHint('Zoom in first — tighter selection = higher affinity score',2600);
