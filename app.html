@@ -1833,13 +1833,13 @@ function stepGenFast(){
 //  Colourful full-spectrum random start (Brett, Dec 17 12:35 PM).
 // ═══════════════════════════════════════════════════════════════════
 const BC={R:12,P1:0.85,HOLD_SMALL:3,HOLD_BIG:2,SMALL:4,SIM_D:60,MATURE:0.5,STABLE_HOLD:2,STABLE_RAND:0.02,WALL_SIM:0.5};
-const bHold=new Uint8Array(WT),bSrc=new Uint8Array(WT),bRad=new Float32Array(WT),bPow=new Float32Array(WT),bSim=new Float32Array(WT);
-const bNd=new Float32Array(WT),bNear=new Int32Array(WT),bQ=new Int32Array(WT);
+const bInfl=new Uint8Array(WT),bSmall=new Uint8Array(WT),bHold=new Uint8Array(WT),bSrc=new Uint8Array(WT),bRad=new Float32Array(WT),bPow=new Float32Array(WT),bSim=new Float32Array(WT);
+const bNd=new Float32Array(WT),bNear=new Int32Array(WT),bQ=new Int32Array(WT),bFrom=new Uint8Array(WT);
 // picks made since the last Evolve (Brett, Dec 17 1:22 PM): outlines stay visible until Evolve; nearby small picks gently bridge
 let bPicks=[],bOutlines=[];
-const BB={SMALL_MAX:40,D_MIN:2,D_MAX:26,P:0.25,K:0.22,WIDTH:1.4};
+const BB={SMALL_MAX:40,D_MIN:2,D_MAX:26,P:0.35,K:0.28,WIDTH:1.5};
 function isBcell(){const el=document.getElementById('themeIn');return !!el&&normTheme(el.value)==='bcell';}
-function bReset(){bHold.fill(0);bSrc.fill(0);bPicks=[];bOutlines=[];}
+function bReset(){bInfl.fill(0);bSmall.fill(0);bHold.fill(0);bSrc.fill(0);bPicks=[];bOutlines=[];}
 // Bridge between nearby small picks: cells close to the straight line joining two picks are gently pulled toward the
 // colour interpolated between the two picks. Strength fades with the gap between picks and with distance from the line.
 function bBridge(){
@@ -1860,7 +1860,7 @@ function bBridge(){
       const cr=A.c[0]+(B.c[0]-A.c[0])*t, cg=A.c[1]+(B.c[1]-A.c[1])*t, cb=A.c[2]+(B.c[2]-A.c[2])*t;
       const[r0,g0,b0]=h2r(cells[i].c), k=BB.K+0.2*fade;
       cells[i].c=r2h(cl(r0+(cr-r0)*k),cl(g0+(cg-g0)*k),cl(b0+(cb-b0)*k));
-      if(bLocalSim(i)>=BC.MATURE){cells[i].s=2;bHold[i]=Math.max(bHold[i],BC.STABLE_HOLD);}
+      bInfl[i]=1;if(bLocalSim(i)>=BC.MATURE){cells[i].s=2;bHold[i]=Math.max(bHold[i],BC.STABLE_HOLD);}
     }
   }
 }
@@ -1882,12 +1882,12 @@ function stepGenBcell(){
   bNd.fill(Infinity);let heap=[];
   const push=(i,d)=>{heap.push([d,i]);let k=heap.length-1;while(k>0){const p=(k-1)>>1;if(heap[p][0]<=heap[k][0])break;[heap[p],heap[k]]=[heap[k],heap[p]];k=p;}};
   const pop=()=>{const top=heap[0],last=heap.pop();if(heap.length){heap[0]=last;let k=0;for(;;){let l=2*k+1,r=l+1,m=k;if(l<heap.length&&heap[l][0]<heap[m][0])m=l;if(r<heap.length&&heap[r][0]<heap[m][0])m=r;if(m===k)break;[heap[m],heap[k]]=[heap[k],heap[m]];k=m;}}return top;};
-  for(let i=0;i<WT;i++)if(bSrc[i]&&bHold[i]>0){bNd[i]=0;bNear[i]=bRGB(cells[i].c);push(i,0);}
+  for(let i=0;i<WT;i++)if(bSrc[i]&&bHold[i]>0){bNd[i]=0;bNear[i]=bRGB(cells[i].c);bFrom[i]=bSmall[i];push(i,0);}
   while(heap.length){const[d,i]=pop();if(d>bNd[i])continue;const c=i%WC,r=(i/WC)|0;
     for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;
       for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;const j=ny*WC+nx;
         const nd=d+((dx&&dy)?1.4142:1)/bRad[i];
-        if(nd<1&&nd<bNd[j]){bNd[j]=nd;bNear[j]=bNear[i];bPow[j]=bPow[i];bRad[j]=bRad[i];push(j,nd);}}}}
+        if(nd<1&&nd<bNd[j]){bNd[j]=nd;bNear[j]=bNear[i];bPow[j]=bPow[i];bRad[j]=bRad[i];bFrom[j]=bFrom[i];push(j,nd);}}}}
   const cl=x=>Math.max(0,Math.min(255,Math.round(x)));
   for(let i=0;i<WT;i++){
     if(bHold[i]>0){ // held by a recent choice (inside the lasso, or a structurally stable clump cell)
@@ -1900,13 +1900,14 @@ function stepGenBcell(){
       if(Math.random()<p){const v=bNear[i],[r0,g0,b0]=h2r(cells[i].c);
         const r1=((v>>16)&255)+bGauss()*8,g1=((v>>8)&255)+bGauss()*8,b1=(v&255)+bGauss()*8,k=0.45+0.35*(1-d);
         cells[i].c=r2h(cl(r0+(r1-r0)*k),cl(g0+(g1-g0)*k),cl(b0+(b1-b0)*k));
+        if(bFrom[i])bInfl[i]=1;
         if(bLocalSim(i)>=BC.MATURE){cells[i].s=2;bHold[i]=BC.STABLE_HOLD;} // converged: structurally stable
         continue;}
     }
     const stable=cells[i].s>=2; // stability is earned only by cells a choice pulled toward it (above) or loaded from the wall
     if(stable){ // protected clump: re-randomises only slowly
       cells[i].s=bSim[i]>=BC.MATURE?Math.max(cells[i].s,2):0;
-      if(Math.random()<BC.STABLE_RAND){cells[i].c=randSubstrate();cells[i].s=0;}
+      if(Math.random()<BC.STABLE_RAND){cells[i].c=randSubstrate();cells[i].s=0;bInfl[i]=0;}
       continue;}
     cells[i].s=0;
     if(Math.random()<FAR_RANDOM)cells[i].c=randSubstrate(); // distant cells stay random
@@ -1936,6 +1937,7 @@ function applyLassoBcell(tap){
   const size=1/Math.sqrt(n);
   const rad=Math.max(1.5,BC.R*Math.pow(n,-0.25)),pow=Math.pow(n,-0.3);
   for(const i of all){
+    if(n<=BB.SMALL_MAX)bSmall[i]=1; else bSmall[i]=0;
     bSrc[i]=1;bRad[i]=rad;bPow[i]=pow;bHold[i]=Math.max(bHold[i],n<=BC.SMALL?BC.HOLD_SMALL:BC.HOLD_BIG);
     cells[i].s=Math.max(cells[i].s,1);userOwnedCells.add(i);pendingCells.add(i);
   }
@@ -1945,14 +1947,14 @@ function applyLassoBcell(tap){
 }
 // Wall: only stable, matured cells around this visitor's choices (clump cells that converged), plus held choices that sit in a stable clump.
 function buildContributionBcell(){
-  const out=[],seen=new Set();
-  const add=(i,l)=>{if(seen.has(i))return;seen.add(i);const[r,g,b]=h2r(cells[i].c);out.push({i,l,q:rgbQ(r,g,b)});};
-  for(const i of userOwnedCells){
-    if(bLocalSim(i)>=BC.WALL_SIM)add(i,3);
-    const c=i%WC,r=(i/WC)|0;
-    for(let dy=-BC.R;dy<=BC.R;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;
-      for(let dx=-BC.R;dx<=BC.R;dx++){const nx=c+dx;if(nx<0||nx>=WC||Math.hypot(dx,dy)>BC.R)continue;const j=ny*WC+nx;
-        if(cells[j].s>=2&&bLocalSim(j)>=BC.WALL_SIM)add(j,2);}}
+  // Wall: only cells this visitor's own SMALL picks (or their bridging) pulled toward convergence. Big lassos do not seed the wall.
+  const out=[];
+  for(let i=0;i<WT;i++){
+    if(!bInfl[i]||cells[i].s<2||bLocalSim(i)<BC.WALL_SIM)continue;
+    const[r,g,b]=h2r(cells[i].c);out.push({i,l:bSmall[i]?3:2,q:rgbQ(r,g,b)});
+  }
+  for(const i of userOwnedCells){ // the small picks themselves, if they sit in a converged clump
+    if(bSmall[i]&&!bInfl[i]&&bLocalSim(i)>=BC.WALL_SIM){const[r,g,b]=h2r(cells[i].c);out.push({i,l:3,q:rgbQ(r,g,b)});}
   }
   return out.length?out:null;
 }
