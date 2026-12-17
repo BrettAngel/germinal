@@ -1819,7 +1819,7 @@ function stepGenFast(){
 //  9 only matured, coloured, own cells go to the wall (gw2)
 // ═══════════════════════════════════════════════════════════════════
 const BC={N_IDEAL:1500,N_MAX:12000,Z_LO:0.5,Z_HI:1.5,A_BIND:0.5,A_WEAK:0.2,CONS:0.5,
-  TTL:[0,4,8,0],R:12,P_EXP:0.6,BLEND:0.5,MUT:10,ANERGY_RAND:0.5,COH_S2:0.4,COH_S3:0.5,CYCLES_S3:3};
+  TTL:[0,4,8,0],R:12,P_EXP:0.6,BLEND:1.0,MUT:10,ANERGY_RAND:0.5,COH_S2:0.4,COH_S3:0.5,CYCLES_S3:3};
 const bTtl=new Int16Array(WT),bSelGen=new Int32Array(WT),bSelCnt=new Uint8Array(WT),bAnergic=new Uint8Array(WT);
 const bNd=new Uint8Array(WT),bNear=new Int32Array(WT),bQ=new Int32Array(WT);
 function isBcell(){const el=document.getElementById('themeIn');return !!el&&normTheme(el.value)==='bcell';}
