@@ -1291,6 +1291,16 @@ function getSeed(theme){
     {type:'radial',cx:.3,cy:.3,r:.4,c0:`hsl(${(hue+40)%360},65%,45%)`,c1:`hsl(${hue},40%,10%)`},
   ],noise:Array.from({length:8},(_,i)=>`hsl(${(hue+i*18)%360},${55+i*3}%,${30+i*6}%)`)};
 }
+// B-cell theme only (Brett, Dec 17): the starting canvas and every re-randomised cell is a random
+// coloured pixel from the full spectrum, no hue privileged. Other themes keep the near-black substrate.
+function bcellSubstrate(){
+  const h=Math.random()*360, sat=(25+Math.random()*75)/100, v=(15+Math.random()*85)/100;
+  const c=v*sat, x=c*(1-Math.abs((h/60)%2-1)), m=v-c; let r,g,b;
+  if(h<60)[r,g,b]=[c,x,0];else if(h<120)[r,g,b]=[x,c,0];else if(h<180)[r,g,b]=[0,c,x];
+  else if(h<240)[r,g,b]=[0,x,c];else if(h<300)[r,g,b]=[x,0,c];else [r,g,b]=[c,0,x];
+  return r2h(Math.round((r+m)*255),Math.round((g+m)*255),Math.round((b+m)*255));
+}
+function randSubstrate(){return isBcell()?bcellSubstrate():substrateColour();}
 function seedCanvas(){
   // ── TRUE DARK START, FULL-SPECTRUM SUBSTRATE ──
   // Canvas begins near-black. The faint noise spans the ENTIRE colour
@@ -1301,8 +1311,9 @@ function seedCanvas(){
   // free so that complex, any-colour art can evolve by selection.
 
 
+  const sub=randSubstrate();
   for(let i=0;i<WT;i++){
-    cells[i]={c:substrateColour(),s:0};
+    cells[i]={c:sub(),s:0};
   }
 }
 // One cell of the true random substrate (unchanged distribution: near-black base,
@@ -1842,7 +1853,7 @@ function stepGenBcell(){
       if(s===1&&Math.random()<0.05){const[r,g,b]=h2r(cells[i].c);const cl=v=>Math.max(0,Math.min(255,Math.round(v)));
         cells[i].c=r2h(cl(r+bGauss()*3),cl(g+bGauss()*3),cl(b+bGauss()*3));}
       continue;}
-    if(bAnergic[i]){bAnergic[i]=0;if(Math.random()<BC.ANERGY_RAND){cells[i].c=substrateColour();continue;}}
+    if(bAnergic[i]){bAnergic[i]=0;if(Math.random()<BC.ANERGY_RAND){cells[i].c=randSubstrate();continue;}}
     const d=bNd[i];
     if(d<=BC.R){ // 5. clonal expansion: copy the nearest clone's colour with mutation, fading with distance
       const p=BC.P_EXP*Math.pow(1-d/(BC.R+1),2);
@@ -1851,7 +1862,7 @@ function stepGenBcell(){
         const r1=cl(((v>>16)&255)+bGauss()*BC.MUT),g1=cl(((v>>8)&255)+bGauss()*BC.MUT),b1=cl((v&255)+bGauss()*BC.MUT);
         cells[i].c=r2h(cl(r0+(r1-r0)*BC.BLEND),cl(g0+(g1-g0)*BC.BLEND),cl(b0+(b1-b0)*BC.BLEND));continue;}
     }
-    if(Math.random()<FAR_RANDOM)cells[i].c=substrateColour(); // 1. everything else stays random
+    if(Math.random()<FAR_RANDOM)cells[i].c=randSubstrate(); // 1. everything else stays random
   }
   generation++;
   scoreGeneration();
