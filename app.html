@@ -1311,9 +1311,8 @@ function seedCanvas(){
   // free so that complex, any-colour art can evolve by selection.
 
 
-  const sub=randSubstrate();
   for(let i=0;i<WT;i++){
-    cells[i]={c:sub(),s:0};
+    cells[i]={c:randSubstrate(),s:0};
   }
 }
 // One cell of the true random substrate (unchanged distribution: near-black base,
