@@ -28,7 +28,7 @@ export async function onRequestGet(context){
     const wall = wallRow && decodeWall(wallRow.cell_data);
     if(wall){
       decayWall(wall, nowMinutes());
-      return json({ theme, format: 'gw1', wall: encodeWall(wall), cells: wall.cells.size,
+      return json({ theme, format: wall.v === 2 ? 'gw2' : 'gw1', wall: encodeWall(wall), cells: wall.cells.size,
         generation: wallRow.generation, contributorCount: wallRow.contributor_count, lastUpdated: wallRow.updated_at, source: 'wall' });
     }
     const legacy = (rows || []).find(r => r.theme === theme);

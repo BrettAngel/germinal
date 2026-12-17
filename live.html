@@ -318,7 +318,7 @@ async function fetchLive(){
     const data=await res.json().catch(()=>({}));
     if(!res.ok||!(data.cellData||data.wall)) throw new Error(data.error||('HTTP '+res.status));
     const changed = data.generation!==curGen;
-    if(data.format==='gw1'){ if(!(await applyWall(data.wall))) throw new Error('bad wall'); }
+    if(data.format==='gw1'||data.format==='gw2'){ if(!(await applyWall(data.wall))) throw new Error('bad wall'); }
     else { wallCells=null; decodeCanvas(data.cellData); }
     curGen=data.generation||curGen;
     curContribs=(typeof data.contributorCount==='number')?data.contributorCount:null;

@@ -10,7 +10,7 @@
 // auto-save rows once they have been composited into the wall.
 import { createClient } from '@supabase/supabase-js';
 import { validateTheme, validateShareId } from '../../lib/validate.js';
-import { decodeContrib, decodeWall, encodeWall, emptyWall, decayWall, mergeContrib, legacyToWall, nowMinutes, MAX_CONTRIB } from '../../lib/wall.js';
+import { decodeContrib, decodeWall, encodeWall, emptyWall, decayWall, mergeContrib, legacyToWall, nowMinutes, MAX_CONTRIB, emptyWallBcell, mergeContribBcell, matureOnly } from '../../lib/wall.js';
 import { corsHeaders, preflight, originAllowed, anonTags, checkRateLimit, SESSION_RE } from '../../lib/guard.js';
 import { previewDetail } from '../../lib/guard.js';
 
@@ -39,8 +39,11 @@ export async function onRequestPost(context){
   const kind = body.kind === 'share' ? 's' : body.kind === 'evolve' ? 'e' : null;
   if(!kind) return json({ error: "kind must be 'evolve' or 'share'" }, 400);
   if(typeof body.session !== 'string' || !SESSION_RE.test(body.session)) return json({ error: 'invalid session' }, 400);
-  const contrib = decodeContrib(body.patch);
-  if(!contrib) return json({ error: 'invalid patch' }, 400);
+  const decoded = decodeContrib(body.patch);
+  if(!decoded) return json({ error: 'invalid patch' }, 400);
+  // B-cell rules (theme 'bcell', wall 'gw2.'): only matured, coloured cells are accepted.
+  const bcell = theme === 'bcell';
+  const contrib = bcell ? matureOnly(decoded) : decoded;
   if(contrib.held < 1) return json({ error: 'nothing selected' }, 400);
   let parentId = null;
   if(body.parentId){ const p = validateShareId(body.parentId); if(!p.ok) return json({ error: 'invalid parentId' }, 400); parentId = p.value; }
@@ -65,7 +68,9 @@ export async function onRequestPost(context){
           .select('generation,cell_data,contributor_count').eq('theme', wallKey).maybeSingle();
         if(rErr) throw rErr;
         let wall = row && decodeWall(row.cell_data), base = { generation: 0, contributors: 0 };
-        if(!wall){
+        if(bcell && wall && wall.v !== 2) wall = null;
+        if(!wall && bcell){ wall = emptyWallBcell(nowMin); }
+        else if(!wall){
           // First save on this theme: the legacy live canvas (if any) seeds the wall, keeping its counts.
           const { data: legacy } = await supabase.from('mother_display').select('cell_data,generation,contributor_count').eq('theme', theme).maybeSingle();
           const ok = legacy && legacy.cell_data && !legacy.cell_data.startsWith('g');
@@ -73,7 +78,7 @@ export async function onRequestPost(context){
           if(ok) base = { generation: legacy.generation || 0, contributors: legacy.contributor_count || 0 };
         }
         decayWall(wall, nowMin);
-        const m = mergeContrib(wall, contrib);
+        const m = bcell ? mergeContribBcell(wall, contrib) : mergeContrib(wall, contrib);
         const gen = (row ? row.generation : base.generation) + 1;
         const contributors = (row ? row.contributor_count || 0 : base.contributors) + (seenToday ? 0 : 1);
         const payload = { generation: gen, cell_data: encodeWall(wall), contributor_count: contributors, updated_at: new Date().toISOString() };
@@ -112,7 +117,7 @@ export async function onRequestPost(context){
     if(!id) throw new Error('could not allocate id');
 
     // Storage cap: Evolve auto-saves live on in the wall, so their rows are pruned after 7 days.
-    if(Math.random() < 0.05){
+    if(!bcell && Math.random() < 0.05){   // the bcell test theme never prunes anyone else's rows
       context.waitUntil?.(supabase.from('canvas_states').delete()
         .like('contributor_id', 'e:%').lt('created_at', new Date(Date.now() - 7 * 864e5).toISOString()).then(() => {}, () => {}));
     }
