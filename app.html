@@ -2013,6 +2013,7 @@ function bApoptosisAndTension(){
 function stepGenBcell(){
   bEvolveCount++;
   if(!bColSynced)bSyncCol();
+  bCommitPending();                 // queued picks act only now, on Evolve
   bChainBridge();
   bBridge();
   for(const q of bPicks)q.hold--; bPicks=bPicks.filter(q=>q.hold>0);
@@ -2090,6 +2091,8 @@ function stepGenBcell(){
   scoreGeneration();
 }
 function applyLassoBcell(tap){
+  // bcell-v4-gestures: selecting NEVER changes canvas pixels. The pick is only queued (with its outline);
+  // pruning, patch reinforcement and source activation run at the start of the next Evolve (bCommitPick).
   if(!bColSynced)bSyncCol();
   let all=[];
   if(tap){
@@ -2103,6 +2106,33 @@ function applyLassoBcell(tap){
     const minR=Math.max(0,Math.floor(Math.min(...wys)/CS)),maxR=Math.min(WR-1,Math.ceil(Math.max(...wys)/CS));
     for(let r=minR;r<=maxR;r++)for(let c=minC;c<=maxC;c++)if(ptInPoly(c*CS+CS/2,r*CS+CS/2,wp))all.push(r*WC+c);
   }
+  const n=all.length;if(!n)return null;
+  const pick={pending:true,all,tap:!!tap,hold:0};
+  bPicks.push(pick);
+  const outline=tap?{tap:all[0]}:{pts:lassoPts.map(p=>({x:(p.x-panX)/zoom,y:(p.y-panY)/zoom}))};
+  outline.pick=pick; bOutlines.push(outline);
+  for(const i of all){pendingCells.add(i);}
+  updateStats();
+  joinLassoed=true;hideJoinHint();if(!guideRunning&&!trackedLasso){trackedLasso=true;track('lasso');}
+  showToast(n===1?'1 pixel chosen — press Evolve':n+' cells chosen — press Evolve');
+  return pick;
+}
+// Undo one queued (not yet evolved) pick: removes its outline and highlight. Canvas pixels are untouched.
+function bDropPick(pick){
+  if(!pick||!pick.pending)return;
+  bPicks=bPicks.filter(q=>q!==pick);
+  bOutlines=bOutlines.filter(o=>o.pick!==pick);
+  const keep=new Set();for(const q of bPicks)if(q.pending)for(const i of q.all)keep.add(i);
+  for(const i of pick.all)if(!keep.has(i))pendingCells.delete(i);
+  updateStats();
+}
+// Commit every queued pick at the start of Evolve: compute colours now, then prune / reinforce / activate sources.
+function bCommitPending(){
+  const todo=bPicks.filter(q=>q.pending); if(!todo.length)return;
+  bPicks=bPicks.filter(q=>!q.pending);
+  for(const q of todo){q.pending=false;bCommitPick(q.all);}
+}
+function bCommitPick(all){
   const n=all.length;if(!n)return;
   const allSet=new Set(all);
   let sx=0,sy=0,cr=0,cg=0,cb=0;
@@ -2119,7 +2149,6 @@ function applyLassoBcell(tap){
   }
   const domCol=((domR&255)<<16)|((domG&255)<<8)|(domB&255);
   bPicks.push({x:cx,y:cy,n,r:rr,c:[domR,domG,domB],hold:n<=BC.SMALL?BC.HOLD_SMALL:BC.HOLD_BIG});
-  if(tap)bOutlines.push({tap:all[0]});else bOutlines.push({pts:lassoPts.map(p=>({x:(p.x-panX)/zoom,y:(p.y-panY)/zoom}))});
 
   // Sub-clonal affinity pruning (Tfh help starvation) + Homeostatic niche resolution:
   // Narrow sub-selection (n<=4) inside a broader stable same-colour clump protects the selected spine
@@ -2174,11 +2203,9 @@ function applyLassoBcell(tap){
         bInfl[i]=1;cells[i].s=2;bWallH[i]=Math.min(255,Math.max(bWallH[i],55)+8);
       }
     }
-    userOwnedCells.add(i);pendingCells.add(i);
+    userOwnedCells.add(i);
   }
-  updateStats();
   joinLassoed=true;hideJoinHint();if(!guideRunning&&!trackedLasso){trackedLasso=true;track('lasso');}
-  showToast(pruned?'Spine kept — surrounding clutter pruned':n===1?'1 pixel chosen — it shapes the cells around it':n<=BC.SMALL?(n+' pixels chosen'):(n.toLocaleString()+' cells held — smaller choices shape more around them'));
 }
 // Wall: only stable, matured cells around this visitor's SMALL picks (or filaments/bridges). Big lassos (>40) never leak to the wall.
 function buildContributionBcell(){
@@ -2377,7 +2404,7 @@ function ovlFrame(){
   if(pendingCells.size>0){
     const pulse=0.5+0.5*Math.sin(Date.now()/360);
     octx.fillStyle='rgba(255,236,170,'+(0.14+0.2*pulse).toFixed(3)+')';
-    for(const i of pendingCells){ if(cells[i].s>0) octx.fillRect((i%WC)*CS,Math.floor(i/WC)*CS,CS,CS); }
+    for(const i of pendingCells){ if(cells[i].s>0||isBcell()) octx.fillRect((i%WC)*CS,Math.floor(i/WC)*CS,CS,CS); }
   }
   if(bOutlines.length){ // bcell: every pick's lasso line stays visible until Evolve
     octx.save();octx.lineJoin='round';octx.lineCap='round';
@@ -2457,6 +2484,19 @@ function drawLasso(){
       lctx.beginPath();lctx.arc(lassoPts[0].x,lassoPts[0].y,10,0,Math.PI*2);lctx.stroke();
     }
   }
+  if(tlActive&&tlAway){ // bcell touch lasso: close-target ring around the start; turns green when lifting will close
+    const near=tlNearClose();
+    lctx.setLineDash([]);
+    lctx.beginPath();lctx.arc(lassoPts[0].x,lassoPts[0].y,TG.CLOSE_R,0,Math.PI*2);
+    if(near){
+      const pulse=0.5+0.5*Math.sin(Date.now()/160);
+      lctx.fillStyle='rgba(120,230,150,'+(0.16+0.14*pulse).toFixed(3)+')';lctx.fill();
+      lctx.strokeStyle='rgba(130,240,160,1)';lctx.lineWidth=3.5;
+    }else{
+      lctx.strokeStyle='rgba(220,196,128,.6)';lctx.lineWidth=1.5;lctx.setLineDash([3,5]);
+    }
+    lctx.stroke();
+  }
   lctx.restore();
 }
 let lassoRAF=null;
@@ -2473,7 +2513,7 @@ function ptInPoly(px,py,poly){
 
 function applyLasso(era,tap){
   if(lassoPts.length<4&&!tap)return;
-  if(!era&&isBcell()){applyLassoBcell(tap);return;}
+  if(!era&&isBcell()){return applyLassoBcell(tap);}
   const wp=lassoPts.map(p=>({x:(p.x-panX)/zoom,y:(p.y-panY)/zoom}));
   const wxs=wp.map(p=>p.x),wys=wp.map(p=>p.y);
   const minC=Math.max(0,Math.floor(Math.min(...wxs)/CS));
@@ -2549,37 +2589,131 @@ function lassoEnd(){
 // ═══════════════════════════════════════════════════════════════════
 // INPUT
 // ═══════════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════════
+// bcell-v4-gestures (Brett, Dec 19): bcell touch model, no tool switching needed
+//   1-finger drag = pan · 2-finger pinch = zoom + pan · single tap = pick 1 pixel
+//   double-tap & hold/drag = expandable lasso; on lift it closes only if the finger is near the start
+//   (or the loop came back near the start enclosing a real area), otherwise it disappears.
+// Other themes and the Erase tool keep the original touch behaviour.
+// ═══════════════════════════════════════════════════════════════════
+const TG={TAP_MOVE:10,DBL_MS:360,DBL_DIST:44,LASSO_START:10,CLOSE_R:52,AWAY:28,MIN_PTS:10,MIN_AREA_CELLS:4};
+let tlActive=false,tlAway=false;
+function tgNew(){return !!(isBcell()&&tool!=='era');}
+function tlNearClose(){
+  if(!lassoPts.length)return false;
+  const L=lassoPts[lassoPts.length-1],S=lassoPts[0];
+  if(Math.hypot(L.x-S.x,L.y-S.y)>TG.CLOSE_R)return false;
+  if(tlAway)return true;
+  // loop that came back near its start: accept if it encloses a real area
+  let A=0;for(let k=0,j=lassoPts.length-1;k<lassoPts.length;j=k++)A+=lassoPts[j].x*lassoPts[k].y-lassoPts[k].x*lassoPts[j].y;
+  return Math.abs(A)/2>=TG.MIN_AREA_CELLS*CS*CS*zoom*zoom;
+}
+function tlFinish(){
+  if(!tlActive&&!lassoActive)return;
+  const close=tlActive&&lassoPts.length>4&&tlNearClose();
+  tlActive=false;tlAway=false;lassoActive=false;stopAnim();
+  if(close){applyLasso(false);renderAll();}
+  else if(lassoPts.length>2)showToast('Lasso not closed — lift inside the ring around the start to close it');
+  lassoPts=[];
+}
+function tlCancel(){if(tlActive||lassoActive){tlActive=false;tlAway=false;lassoActive=false;stopAnim();lassoPts=[];}}
+const tgc={mode:null,sx:0,sy:0,cx:0,cy:0,moved:false,tapT:-1e9,tapX:0,tapY:0,tapPick:null,firstPick:null,pinchD:0,pinchMid:null,pinchUsed:false};
+function tgMid(ts,rect){return{x:(ts[0].clientX+ts[1].clientX)/2-rect.left,y:(ts[0].clientY+ts[1].clientY)/2-rect.top};}
+function tgPinchStart(ts,rect){
+  tlCancel();
+  if(lassoActive){lassoActive=false;stopAnim();lassoPts=[];}
+  tgc.mode='pinch';tgc.pinchUsed=true;panning=false;panStart=null;
+  tgc.pinchD=Math.hypot(ts[0].clientX-ts[1].clientX,ts[0].clientY-ts[1].clientY);
+  tgc.pinchMid=tgMid(ts,rect);
+}
 vp.addEventListener('touchstart',e=>{
   e.preventDefault();const ts=Array.from(e.touches),rect=vpR();
-  if(ts.length===1){
-    const vx=ts[0].clientX-rect.left,vy=ts[0].clientY-rect.top;
-    if(tool==='lasso'||tool==='era')lassoStart(vx,vy);
-    else{panning=true;panStart={x:ts[0].clientX-panX,y:ts[0].clientY-panY};}
-  }else if(ts.length===2){
-    lassoActive=false;stopAnim();lassoPts=[];panning=false;
-    lastPinch=Math.hypot(ts[0].clientX-ts[1].clientX,ts[0].clientY-ts[1].clientY);
+  if(!tgNew()){
+    if(ts.length===1){
+      const vx=ts[0].clientX-rect.left,vy=ts[0].clientY-rect.top;
+      if(tool==='lasso'||tool==='era')lassoStart(vx,vy);
+      else{panning=true;panStart={x:ts[0].clientX-panX,y:ts[0].clientY-panY};}
+    }else if(ts.length===2){
+      lassoActive=false;stopAnim();lassoPts=[];panning=false;
+      tgc.pinchD=Math.hypot(ts[0].clientX-ts[1].clientX,ts[0].clientY-ts[1].clientY);
+      tgc.pinchMid=tgMid(ts,rect);
+    }
+    return;
   }
+  if(ts.length>=2){tgPinchStart(ts,rect);return;}
+  const t=ts[0],vx=t.clientX-rect.left,vy=t.clientY-rect.top,now=performance.now();
+  tgc.sx=vx;tgc.sy=vy;tgc.cx=t.clientX;tgc.cy=t.clientY;tgc.moved=false;tgc.pinchUsed=false;
+  const dbl=(now-tgc.tapT)<=TG.DBL_MS&&Math.hypot(vx-tgc.tapX,vy-tgc.tapY)<=TG.DBL_DIST;
+  if(dbl){tgc.mode='dbl';tgc.firstPick=tgc.tapPick;tgc.tapPick=null;tgc.tapT=-1e9;}
+  else tgc.mode='one';
 },{passive:false});
 vp.addEventListener('touchmove',e=>{
   e.preventDefault();const ts=Array.from(e.touches),rect=vpR();
-  if(ts.length===2){
+  if(ts.length>=2){
     const d=Math.hypot(ts[0].clientX-ts[1].clientX,ts[0].clientY-ts[1].clientY);
-    const cx=(ts[0].clientX+ts[1].clientX)/2-rect.left;
-    const cy=(ts[0].clientY+ts[1].clientY)/2-rect.top;
-    if(lastPinch>0)zoomAt(cx,cy,d/lastPinch);
-    const mx=(ts[0].clientX+ts[1].clientX)/2,my=(ts[0].clientY+ts[1].clientY)/2;
-    if(!panStart)panStart={x:mx-panX,y:my-panY};
-    panX=mx-panStart.x;panY=my-panStart.y;clamp();applyXform();lastPinch=d;
-  }else if(ts.length===1){
-    const vx=ts[0].clientX-rect.left,vy=ts[0].clientY-rect.top;
+    const m=tgMid(ts,rect);
+    // zoom around the pinch midpoint (zoomAt keeps that point fixed), then follow the midpoint's own motion
+    if(tgc.pinchD>0)zoomAt(m.x,m.y,d/tgc.pinchD);
+    if(tgc.pinchMid){panX+=m.x-tgc.pinchMid.x;panY+=m.y-tgc.pinchMid.y;clamp();applyXform();}
+    tgc.pinchD=d;tgc.pinchMid=m;return;
+  }
+  if(ts.length!==1)return;
+  const t=ts[0],vx=t.clientX-rect.left,vy=t.clientY-rect.top;
+  if(!tgNew()){
     if(tool==='lasso'||tool==='era')lassoMove(vx,vy);
-    else if(panning&&panStart){panX=ts[0].clientX-panStart.x;panY=ts[0].clientY-panStart.y;clamp();applyXform();}
+    else if(panning&&panStart){panX=t.clientX-panStart.x;panY=t.clientY-panStart.y;clamp();applyXform();}
+    return;
+  }
+  if(tgc.mode==='pinch')return; // one finger left after a pinch: ignore until all lift
+  const moved=Math.hypot(vx-tgc.sx,vy-tgc.sy);
+  if(tgc.mode==='one'){
+    if(!tgc.moved&&moved<TG.TAP_MOVE)return;
+    if(!tgc.moved){tgc.moved=true;tgc.cx=t.clientX;tgc.cy=t.clientY;return;} // pan starts from here: no jump
+    panX+=t.clientX-tgc.cx;panY+=t.clientY-tgc.cy;tgc.cx=t.clientX;tgc.cy=t.clientY;clamp();applyXform();
+  }else if(tgc.mode==='dbl'){
+    if(moved<TG.LASSO_START)return;
+    // second tap is dragging: open the lasso at the second tap point; drop the first tap's queued pick (no stray duplicate)
+    bDropPick(tgc.firstPick);tgc.firstPick=null;
+    lassoPts=[{x:tgc.sx,y:tgc.sy}];lassoActive=true;tlActive=true;tlAway=false;startAnim();
+    tgc.mode='lasso';
+    lassoPts.push({x:vx,y:vy});
+  }else if(tgc.mode==='lasso'){
+    const last=lassoPts[lassoPts.length-1];
+    if(Math.hypot(vx-last.x,vy-last.y)<2.5)return;
+    lassoPts.push({x:vx,y:vy});
+    if(!tlAway&&(moved>TG.AWAY||lassoPts.length>=TG.MIN_PTS))tlAway=true;
   }
 },{passive:false});
-vp.addEventListener('touchend',e=>{
-  if(e.touches.length===0){if(tool==='lasso'||tool==='era')lassoEnd();panning=false;panStart=null;lastPinch=0;}
-  else if(e.touches.length===1){lastPinch=0;panStart=null;}
-});
+function tgEnd(e,cancelled){
+  const left=e.touches?e.touches.length:0;
+  if(!tgNew()){
+    if(left===0){if(tool==='lasso'||tool==='era')lassoEnd();panning=false;panStart=null;lastPinch=0;tgc.pinchD=0;tgc.pinchMid=null;}
+    else if(left===1){tgc.pinchD=0;tgc.pinchMid=null;panStart=null;}
+    return;
+  }
+  if(left>0){
+    if(left===1&&tgc.mode==='pinch'){tgc.pinchD=0;tgc.pinchMid=null;}
+    return;
+  }
+  const mode=tgc.mode;tgc.mode=null;
+  if(mode==='pinch'){tgc.pinchD=0;tgc.pinchMid=null;return;}
+  if(cancelled){if(mode==='lasso')tlCancel();return;}
+  if(mode==='one'&&!tgc.moved){
+    lassoPts=[{x:tgc.sx,y:tgc.sy}];
+    const pick=applyLasso(false,true);renderAll();
+    lassoPts=[];
+    tgc.tapT=performance.now();tgc.tapX=tgc.sx;tgc.tapY=tgc.sy;tgc.tapPick=pick||null;
+  }else if(mode==='one'){
+    tgc.tapT=-1e9; // a pan is not a tap
+  }else if(mode==='dbl'){
+    // double-tap without dragging: keep the first tap's single-pixel pick, add nothing
+    tgc.firstPick=null;
+  }else if(mode==='lasso'){
+    tlFinish();
+  }
+}
+vp.addEventListener('touchend',e=>tgEnd(e,false));
+vp.addEventListener('touchcancel',e=>tgEnd(e,true));
 let md=false,mp=false,spaceHeld=false;
 // Spacebar-hold pan (Figma/Photoshop convention) — works with any tool
 window.addEventListener('keydown',e=>{
@@ -4163,6 +4297,14 @@ async function runGuide(){
 // BOOT
 // ═══════════════════════════════════════════════════════════════════
 fit();resizeLasso();
+// bcell-v4-gestures: hint text matches the touch gestures
+if(isBcell()){
+  const jh=document.getElementById('joinHint');if(jh)jh.textContent='Drag to pan · pinch to zoom · tap a pixel · double-tap & hold to lasso · then Evolve';
+  const fl=document.querySelector('#firstLine .fl-main');if(fl)fl.innerHTML='Tap a pixel you like, or double-tap &amp; hold to lasso a patch, then press <b>Evolve</b>. Drag to pan, pinch to zoom.';
+  const ob=document.querySelectorAll('.ob-step-t');
+  if(ob[3])ob[3].innerHTML='Pinch to <em>zoom</em>; drag with one finger to <em>move around</em> the canvas';
+  if(ob[4])ob[4].innerHTML='<em>Tap</em> a pixel, or <em>double-tap &amp; hold</em> and drag to lasso a patch — lift inside the ring at the start to close it';
+}
 initCells();renderAll();renderOvl();updateStats();updateProp();archiveState();
 attachSimButtons();
 
