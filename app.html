@@ -1835,10 +1835,10 @@ function stepGenFast(){
 //  7 Gentle antibody waning at HALVED cadence (1 hold unit per 4 Evolves).
 // ═══════════════════════════════════════════════════════════════════
 const BC={
-  R:12,P1:0.85,HOLD_SMALL:3,HOLD_BIG:2,SMALL:4,SIM_D:45,MATURE:0.5,STABLE_HOLD:2,STABLE_RAND:0.02,WALL_SIM:0.5,
-  FIL_MIN_NB:2,PRUNE_R:6,PRUNE_CLUMP_MIN:16,PRUNE_SPREAD_R:2.3,
+  R:12,P1:0.85,HOLD_SMALL:3,HOLD_BIG:2,SMALL:4,SIM_D:45,MATURE:0.5,STABLE_HOLD:2,STABLE_RAND:0.0025,WALL_SIM:0.5, // bcell-v6: Run B lush growth
+  FIL_MIN_NB:2,PRUNE_R:6,PRUNE_CLUMP_MIN:9999,PRUNE_SPREAD_R:2.3,
   NICHE_TTL:14,NICHE_REACH:1.52,SPINE_TTL:14,REFRAC_TTL:12,WALL_PROTECT:75,
-  PATCH_MIN:7,WANE_EVERY:4
+  PATCH_MIN:7,WANE_EVERY:14
 };
 const bInfl=new Uint8Array(WT),bSmall=new Uint8Array(WT),bHold=new Uint8Array(WT),bSrc=new Uint8Array(WT);
 const bRad=new Float32Array(WT),bPow=new Float32Array(WT),bSim=new Float32Array(WT);
@@ -1846,17 +1846,131 @@ const bNd=new Float32Array(WT),bNear=new Int32Array(WT),bQ=new Int32Array(WT),bF
 const bCol=new Int32Array(WT),bFil=new Uint8Array(WT),bWallH=new Uint8Array(WT);
 const bNiche=new Uint8Array(WT),bSpine=new Uint8Array(WT),bRefrac=new Uint8Array(WT),bFromNiche=new Uint8Array(WT);
 let bPicks=[],bOutlines=[],bEvolveCount=0,bColSynced=false;
+
+// ═══════════════════════════════════════════════════════════════════
+// bcell-v6-shm-reentry (Brett, Dec 20): Dark-Zone somatic hypermutation + mutant-only memory locks + outward daughter re-entry.
+// Local v9 rules + 10-generation wash grace period for newborn hypermutants. Theme 'bcell' only.
+//  1 Every human Evolve pick opens a germinal-centre hotspot (gcActive=25) within radius 6 of the pick.
+//  2 Inside mature cells of an active hotspot, rare 1-pixel hypermutants appear (~0.012/gen; ~0.0012/gen elsewhere):
+//    half subtle affinity-refining shading shifts, half bold structural contrast shifts (pure full-spectrum HSV).
+//  3 Newborn unselected mutants (mutAge 1..10) are shielded from broad washes, bridges, speck flips and random apoptosis,
+//    so a person zooming in has time to spot and tap them. After that, washes flow over them; unselected mutants
+//    reabsorb to their saved original colour after ~30 gens in active hotspots (~10 gens when quiet).
+//  4 An individual pixel pick (n<=2) on an actual hypermutant inside a mature patch (>=5 mature neighbours) with
+//    fewer than 3 memory neighbours locks it as a high-affinity memory cell (mem=1): 1 pixel, no spread, never clumping.
+//  5 Washes, bridges, speck flips and diffusion flow around memory cells. Untended memory decays ~3.5x slower than
+//    ordinary stability, then rejoins ordinary apoptosis back to pure random noise.
+//  6 A rescued hypermutant re-enters the dark zone beside itself: 1-2 daughter hypermutants on adjacent mature
+//    non-memory pixels (<=1 memory neighbour), inheriting its contrasting tone, so sharp 1-pixel lines can chain.
+// ═══════════════════════════════════════════════════════════════════
+const bMem=new Float32Array(WT),bMemTend=new Int32Array(WT).fill(-9999);
+const bMutAge=new Uint8Array(WT),bGcActive=new Uint8Array(WT),bMutTTL=new Uint8Array(WT),bMutDau=new Uint8Array(WT);
+const bMutOrig=new Int32Array(WT);
+let bShmPend=[],bShmBypass=false;
+const SH={SHM_ACTIVE:0.012,SHM_PASSIVE:0.0012,GRACE:10,GC_TTL:25,GC_R:6,LOCAL_CAP:2,
+  TTL_ACT_MIN:28,TTL_ACT_SPAN:7,TTL_QUIET_MIN:8,TTL_QUIET_SPAN:3,INTERIOR:5,MEM_NB_CAP:3,DAU_GC:35,DAU_CONTRAST:45,MEM_KEEP:0.4};
+function bShmReset(){
+  bMem.fill(0);bMemTend.fill(-9999);bMutAge.fill(0);bGcActive.fill(0);bMutTTL.fill(0);bMutDau.fill(0);bMutOrig.fill(0);bShmPend=[];
+}
+// Newborn unselected hypermutant still inside its wash grace period.
+function bGrace(i){const a=bMutAge[i];return a>0&&a<=SH.GRACE&&bMem[i]<SH.MEM_KEEP;}
+function bShmRgb2Hsv(r,g,b){r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;let h=0;
+  if(d){if(mx===r)h=60*(((g-b)/d)%6);else if(mx===g)h=60*((b-r)/d+2);else h=60*((r-g)/d+4);}return[((h%360)+360)%360,mx?d/mx:0,mx];}
+function bShmHsv2Rgb(h,s,v){h=((h%360)+360)%360;s=Math.max(0,Math.min(1,s));v=Math.max(0,Math.min(1,v));const c=v*s,x=c*(1-Math.abs((h/60)%2-1)),m=v-c;let r,g,b;
+  if(h<60){r=c;g=x;b=0;}else if(h<120){r=x;g=c;b=0;}else if(h<180){r=0;g=c;b=x;}else if(h<240){r=0;g=x;b=c;}else if(h<300){r=x;g=0;b=c;}else{r=c;g=0;b=x;}
+  return[Math.round((r+m)*255),Math.round((g+m)*255),Math.round((b+m)*255)];}
+// count 8-neighbours: arr===null -> mature cells (s>=thr); else arr[j]>=thr
+function bShmNb(i,arr,thr){const c=i%WC,r=(i/WC)|0;let k=0;
+  for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;const j=ny*WC+nx;if(arr===null?cells[j].s>=thr:arr[j]>=thr)k++;}}
+  return k;}
+// Mutant-only interior lock: mature interior, fewer than 3 memory neighbours, and an actual hypermutant.
+function bShmLockable(i){
+  if(bShmNb(i,null,2)<SH.INTERIOR)return false;
+  if(bShmNb(i,bMem,SH.MEM_KEEP)>=SH.MEM_NB_CAP)return false;
+  return bMutAge[i]>0;}
+function bShmMutate(i,passive){
+  const v=bCol[i];let h,s,va;[h,s,va]=bShmRgb2Hsv((v>>16)&255,(v>>8)&255,v&255);
+  const sg=()=>Math.random()<0.5?-1:1;
+  if(Math.random()<0.5){
+    h+=sg()*(14+16*Math.random());s+=sg()*(0.15+0.15*Math.random());va+=sg()*(0.18+0.17*Math.random());
+  }else{
+    if(Math.random()<0.6){const dark=va>0.5?Math.random()<0.7:Math.random()<0.3;if(dark){va=0.04+0.14*Math.random();s*=0.6;}else{va=0.9+0.1*Math.random();s*=0.35;}}
+    else h+=sg()*(60+90*Math.random());
+  }
+  const o=bShmHsv2Rgb(h,s,va);
+  bMutOrig[i]=v;bShmBypass=true;bSetCol(i,o[0],o[1],o[2]);bShmBypass=false;
+  bMutAge[i]=1;bMutDau[i]=0;
+  bMutTTL[i]=passive?(SH.TTL_QUIET_MIN+Math.floor(Math.random()*SH.TTL_QUIET_SPAN)):(SH.TTL_ACT_MIN+Math.floor(Math.random()*SH.TTL_ACT_SPAN));}
+function bShmWashAvg(j){const c=j%WC,r=(j/WC)|0;let sr=0,sg=0,sb=0,n=0;
+  for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;const k=ny*WC+nx;
+    if(bMem[k]>=SH.MEM_KEEP||bMutAge[k]>0)continue;const v=bCol[k];sr+=(v>>16)&255;sg+=(v>>8)&255;sb+=v&255;n++;}}
+  if(!n){for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;const v=bCol[ny*WC+nx];sr+=(v>>16)&255;sg+=(v>>8)&255;sb+=v&255;n++;}}}
+  return n?[sr/n,sg/n,sb/n]:[128,128,128];}
+function bShmD(o,a){return Math.hypot(o[0]-a[0],o[1]-a[1],o[2]-a[2]);}
+function bShmDaughter(j,src){
+  const v=bCol[src];let h,s,va;[h,s,va]=bShmRgb2Hsv((v>>16)&255,(v>>8)&255,v&255);
+  h+=(Math.random()*2-1)*10;
+  let o=bShmHsv2Rgb(h,s,va);const avg=bShmWashAvg(j);
+  if(bShmD(o,avg)<SH.DAU_CONTRAST){
+    const lum=(avg[0]*0.3+avg[1]*0.59+avg[2]*0.11)/255;let best=o,bd=bShmD(o,avg);
+    const tries=[[h,Math.max(s,0.2),lum>0.5?0.05:0.97],[h,Math.max(s,0.2),lum>0.5?0.97:0.05],[h+180,Math.max(s,0.6),lum>0.5?0.25:0.9],[h+60,0.9,lum>0.5?0.3:0.95],[h-60,0.9,lum>0.5?0.3:0.95]];
+    for(const t of tries){const q=bShmHsv2Rgb(t[0],t[1],t[2]);const d=bShmD(q,avg);if(d>bd){bd=d;best=q;}if(bd>=SH.DAU_CONTRAST)break;}
+    o=best;}
+  bMutOrig[j]=bCol[j];bShmBypass=true;bSetCol(j,o[0],o[1],o[2]);bShmBypass=false;
+  bMutAge[j]=1;bMutDau[j]=1;bMutTTL[j]=SH.TTL_ACT_MIN+Math.floor(Math.random()*SH.TTL_ACT_SPAN);
+  bGcActive[j]=Math.max(bGcActive[j],SH.DAU_GC);cells[j].s=2;}
+function bShmReentry(i){const c=i%WC,r=(i/WC)|0;const cand=[];
+  for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;const j=ny*WC+nx;
+    if(cells[j].s<2||bMem[j]>=SH.MEM_KEEP||bMutAge[j]>0)continue;if(bShmNb(j,bMem,SH.MEM_KEEP)>1)continue;cand.push({j,k:Math.random()});}}
+  if(!cand.length)return;
+  cand.sort((a,b)=>a.k-b.k);const n=Math.min(cand.length,Math.random()<0.5?1:2);
+  for(let k=0;k<n;k++)bShmDaughter(cand[k].j,i);}
+// Dark zone: age & reabsorb unselected mutants, spawn new hypermutants, cool hotspots.
+function bShmDarkZone(){
+  for(let i=0;i<WT;i++){
+    if(bMutAge[i]>0){
+      if(bMutAge[i]<255)bMutAge[i]++;
+      const ttl=(bGcActive[i]>0)?bMutTTL[i]:Math.min(bMutTTL[i],SH.TTL_QUIET_MIN+((Math.random()*SH.TTL_QUIET_SPAN)|0));
+      if(bMutAge[i]>ttl){
+        const c=i%WC,r=(i/WC)|0;let mat=0;
+        for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;if(cells[ny*WC+nx].s>=2)mat++;}}
+        bShmBypass=true;
+        if(mat>=5&&cells[i].s>=2){const o=bMutOrig[i];bSetCol(i,(o>>16)&255,(o>>8)&255,o&255);cells[i].s=2;} // reabsorb: back to its saved original wash colour
+        else{bRandCell(i);cells[i].s=0;bHold[i]=0;bInfl[i]=0;bFil[i]=0;bWallH[i]=0;}
+        bShmBypass=false;
+        bMutAge[i]=0;bMutDau[i]=0;}
+      continue;}
+    if(cells[i].s<2||bMem[i]>=SH.MEM_KEEP)continue;
+    const active=bGcActive[i]>0;
+    if(Math.random()>=(active?SH.SHM_ACTIVE:SH.SHM_PASSIVE))continue;
+    const c=i%WC,r=(i/WC)|0;let k=0;
+    for(let dy=-2;dy<=2;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;for(let dx=-2;dx<=2;dx++){const nx=c+dx;if(nx<0||nx>=WC)continue;if(bMutAge[ny*WC+nx]>0)k++;}}
+    if(k>=SH.LOCAL_CAP)continue;
+    bShmMutate(i,!active);}
+  for(let i=0;i<WT;i++)if(bGcActive[i]>0)bGcActive[i]--;}
+function bShmEndOfGen(){
+  bShmDarkZone();
+  while(bShmPend.length)bShmReentry(bShmPend.shift());
+  for(let i=0;i<WT;i++){
+    if(bMem[i]>0&&bEvolveCount-bMemTend[i]>BC.WANE_EVERY){bMem[i]*=(1-BC.STABLE_RAND/3.5);
+      if(bMem[i]<SH.MEM_KEEP){bMem[i]=0;bWallH[i]=Math.min(bWallH[i],60);}}}}
 const BB={SMALL_MAX:40,D_MIN:2,D_MAX:26,P:0.35,K:0.28,WIDTH:1.5,CHAIN_MIN:3,CHAIN_MAX:28,CHAIN_COS:0.94,CHAIN_W:1.12,CHAIN_SIM:55};
 function isBcell(){const el=document.getElementById('themeIn');return !!el&&normTheme(el.value)==='bcell';}
 function bReset(){
   bInfl.fill(0);bSmall.fill(0);bHold.fill(0);bSrc.fill(0);
   bFil.fill(0);bWallH.fill(0);bNiche.fill(0);bSpine.fill(0);bRefrac.fill(0);bFromNiche.fill(0);
   bPicks=[];bOutlines=[];bEvolveCount=0;bColSynced=false;
+  bShmReset();
 }
 const BC_SIM_D2=BC.SIM_D*BC.SIM_D;
 function bRGB(hex){const[r,g,b]=h2r(hex);return(r<<16)|(g<<8)|b;}
 function bSyncCol(){for(let i=0;i<WT;i++)bCol[i]=bRGB(cells[i].c);bColSynced=true;}
 function bSetCol(i,r,g,b){
+  if(!bShmBypass&&bMutAge[i]>0&&bMem[i]<SH.MEM_KEEP){
+    const nr=r<0?0:r>255?255:r|0,ng=g<0?0:g>255?255:g|0,nb2=b<0?0:b>255?255:b|0;
+    if(((nr<<16)|(ng<<8)|nb2)!==bCol[i]){
+      if(bMutAge[i]<=SH.GRACE)return;          // 10-gen wash grace: newborn mutant keeps its colour
+      bMutAge[i]=0;bMutDau[i]=0;}}              // older unselected mutant: wash flows over it
   const rr=r<0?0:r>255?255:r|0, gg=g<0?0:g>255?255:g|0, bb=b<0?0:b>255?255:b|0;
   bCol[i]=(rr<<16)|(gg<<8)|bb; cells[i].c=r2h(rr,gg,bb);
 }
@@ -1915,7 +2029,7 @@ function bChainBridge(){
     const x0=Math.max(0,Math.floor(Math.min(A.x,B.x)-w-1)),x1=Math.min(WC-1,Math.ceil(Math.max(A.x,B.x)+w+1));
     const y0=Math.max(0,Math.floor(Math.min(A.y,B.y)-w-1)),y1=Math.min(WR-1,Math.ceil(Math.max(A.y,B.y)+w+1));
     for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
-      const i=y*WC+x;
+      const i=y*WC+x;if(bMem[i]>=SH.MEM_KEEP||bGrace(i))continue;
       const t=Math.max(0,Math.min(1,((x-A.x)*vx+(y-A.y)*vy)/L2));
       const d=Math.hypot(x-(A.x+t*vx),y-(A.y+t*vy));
       if(d>w)continue;
@@ -1940,7 +2054,7 @@ function bBridge(){
     const x0=Math.max(0,Math.floor(Math.min(A.x,B.x)-BB.WIDTH-1)),x1=Math.min(WC-1,Math.ceil(Math.max(A.x,B.x)+BB.WIDTH+1));
     const y0=Math.max(0,Math.floor(Math.min(A.y,B.y)-BB.WIDTH-1)),y1=Math.min(WR-1,Math.ceil(Math.max(A.y,B.y)+BB.WIDTH+1));
     for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
-      const i=y*WC+x; if((bSrc[i]&&bHold[i]>0)||bSpine[i]>0)continue;
+      const i=y*WC+x; if((bSrc[i]&&bHold[i]>0)||bSpine[i]>0||bMem[i]>=SH.MEM_KEEP||bGrace(i))continue;
       const t=Math.max(0,Math.min(1,((x-A.x)*vx+(y-A.y)*vy)/(L*L||1)));
       const d=Math.hypot(x-(A.x+t*vx),y-(A.y+t*vy)); if(d>BB.WIDTH)continue;
       const cr=A.c[0]+(B.c[0]-A.c[0])*t, cg=A.c[1]+(B.c[1]-A.c[1])*t, cb=A.c[2]+(B.c[2]-A.c[2])*t;
@@ -1965,7 +2079,7 @@ function bApoptosisAndTension(){
   }
   const flips=[];
   for(let i=0;i<WT;i++){
-    if(bNiche[i]>0||(bSrc[i]&&bHold[i]>0)||bSpine[i]>0)continue;
+    if(bNiche[i]>0||(bSrc[i]&&bHold[i]>0)||bSpine[i]>0||bMem[i]>=SH.MEM_KEEP||bMutAge[i]>0)continue; // living hypermutants are exempt from speck cleanup until their TTL ends
     const c=i%WC,r=(i/WC)|0;
     if(cells[i].s>=2){
       const match=bMatchNb(i);
@@ -2035,6 +2149,7 @@ function stepGenBcell(){
     for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;const row=ny*WC;
       for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;const j=row+nx;
         // Stop cleanly at protected spines and established contrasting walls
+        if(bMem[j]>=SH.MEM_KEEP||bGrace(j))continue;
         if(bSpine[j]>0&&bDist(bCol[j],srcCol)>BC.SIM_D)continue;
         if(bWallH[j]>=BC.WALL_PROTECT&&bDist(bCol[j],srcCol)>BC.SIM_D)continue;
         const step=(dx&&dy)?1.4142:1;
@@ -2042,6 +2157,7 @@ function stepGenBcell(){
         const nd=d+step/reach;
         if(nd<1&&nd<bNd[j]){bNd[j]=nd;bNear[j]=srcCol;bPow[j]=bPow[i];bRad[j]=bRad[i];bFrom[j]=bFrom[i];bFromNiche[j]=inN;push(j,nd);}}}}
   for(let i=0;i<WT;i++){
+    if(bMem[i]>=SH.MEM_KEEP){ if(bHold[i]>0){bHold[i]--;if(bHold[i]===0)bSrc[i]=0;} cells[i].s=2; continue; }
     if(bHold[i]>0){
       if(--bHold[i]===0){
         bSrc[i]=0;
@@ -2054,7 +2170,9 @@ function stepGenBcell(){
     if(d<1){
       const inVac=bNiche[i]>0;
       // Protect established contrasting walls and spines from casual overwrite
-      if(!inVac&&(bSpine[i]>0||(bWallH[i]>=BC.WALL_PROTECT&&bDist(bCol[i],bNear[i])>BC.SIM_D))){
+      if(bMem[i]>=SH.MEM_KEEP||bGrace(i)){
+        // memory cells and newborn hypermutants (wash grace) stay intact
+      }else if(!inVac&&(bSpine[i]>0||(bWallH[i]>=BC.WALL_PROTECT&&bDist(bCol[i],bNear[i])>BC.SIM_D))){
         // keep established cell intact
       }else{
         const p=Math.min(0.98,bPow[i]*BC.P1*(inVac?1.25:1)*Math.pow(1-d,inVac?1.4:2));
@@ -2077,9 +2195,9 @@ function stepGenBcell(){
     }
     const stable=cells[i].s>=2;
     if(stable){
-      const ok=bFil[i]?(bMatchNb(i)>=BC.FIL_MIN_NB):(bSim[i]>=BC.MATURE);
+      const ok=bMutAge[i]>0||(bFil[i]?(bMatchNb(i)>=BC.FIL_MIN_NB):(bSim[i]>=BC.MATURE)); // living hypermutants stay mature until their TTL ends
       cells[i].s=ok?Math.max(cells[i].s,2):0;
-      const randP=bSpine[i]>0?0:(bWallH[i]>=BC.WALL_PROTECT?BC.STABLE_RAND*0.25:BC.STABLE_RAND);
+      const randP=(bSpine[i]>0||bMutAge[i]>0)?0:(bWallH[i]>=BC.WALL_PROTECT?BC.STABLE_RAND*0.15:BC.STABLE_RAND);
       if(Math.random()<randP){bRandCell(i);cells[i].s=0;bInfl[i]=0;bFil[i]=0;bWallH[i]=0;}
       continue;
     }
@@ -2087,6 +2205,7 @@ function stepGenBcell(){
     if(Math.random()<FAR_RANDOM)bRandCell(i);
   }
   bApoptosisAndTension();
+  bShmEndOfGen();
   generation++;
   scoreGeneration();
 }
@@ -2162,11 +2281,18 @@ function bDropPick(pick){
 function bCommitPending(){
   const todo=bPicks.filter(q=>q.pending); if(!todo.length)return;
   bPicks=bPicks.filter(q=>!q.pending);
-  for(const q of todo){q.pending=false;bCommitPick(q.all);}
+  for(const q of todo){q.pending=false;bShmCur=q;bCommitPick(q.all);bShmCur=null;}
 }
+let bShmCur=null;
 function bCommitPick(all){
   const n=all.length;if(!n)return;
   const allSet=new Set(all);
+  // bcell-v6 SHM: every human Evolve pick opens a hotspot (radius 6) for GC_TTL generations
+  for(const i of all){const c=i%WC,r=(i/WC)|0;
+    for(let dy=-SH.GC_R;dy<=SH.GC_R;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;for(let dx=-SH.GC_R;dx<=SH.GC_R;dx++){if(dx*dx+dy*dy>SH.GC_R*SH.GC_R)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;bGcActive[ny*WC+nx]=SH.GC_TTL;}}}
+  // individual pixel pick on an actual hypermutant inside a mature patch -> high-affinity memory lock
+  let shmHi=false;
+  if(n<=2)for(const i of all)if(bShmLockable(i))shmHi=true;
   let sx=0,sy=0,cr=0,cg=0,cb=0;
   for(const i of all){sx+=i%WC;sy+=(i/WC)|0;const col=bCol[i];cr+=(col>>16)&255;cg+=(col>>8)&255;cb+=col&255;}
   const cx=sx/n,cy=sy/n;let rr=0.5;for(const i of all)rr=Math.max(rr,Math.hypot(i%WC-cx,(i/WC|0)-cy));
@@ -2208,6 +2334,7 @@ function bCommitPick(all){
     if(clumpCnt>=BC.PRUNE_CLUMP_MIN&&peri.length>0){
       pruned=true;
       for(const j of peri){
+        if(bMem[j]>=SH.MEM_KEEP)continue;
         bRandCell(j);
         cells[j].s=0;bHold[j]=0;bInfl[j]=0;bFil[j]=0;bWallH[j]=0;
         bNiche[j]=BC.NICHE_TTL;bRefrac[j]=BC.REFRAC_TTL;
@@ -2216,7 +2343,8 @@ function bCommitPick(all){
   }
 
   // Specificity: influence shrinks with selection size (1 cell: radius 12, full strength); pruned spine stays razor-thin (2.3 px)
-  const rad=pruned?BC.PRUNE_SPREAD_R:Math.max(1.5,BC.R*Math.pow(n,-0.25));
+  let rad=pruned?BC.PRUNE_SPREAD_R:Math.max(1.5,BC.R*Math.pow(n,-0.25));
+  if(shmHi)rad=0;
   const pow=Math.pow(n,-0.3);
   const isPatch=(n>=BC.PATCH_MIN&&n<=BB.SMALL_MAX&&domCnt>=2);
   for(const i of all){
@@ -2227,7 +2355,7 @@ function bCommitPick(all){
     if(pruned){
       bSpine[i]=BC.SPINE_TTL;bFil[i]=1;bInfl[i]=1;bNiche[i]=0;bRefrac[i]=BC.REFRAC_TTL;
       bWallH[i]=Math.max(bWallH[i],90);cells[i].s=2;
-    }else if(isPatch){
+    }else if(isPatch&&!(bMem[i]>=SH.MEM_KEEP&&!shmHi)){
       // Same-colour patch reinforcement: reinforce matching cells without averaging random noise to grey
       if(bDist(bCol[i],domCol)<=BC.SIM_D){
         const cur=bCol[i],r0=(cur>>16)&255,g0=(cur>>8)&255,b0=cur&255;
@@ -2236,6 +2364,17 @@ function bCommitPick(all){
       }
     }
     userOwnedCells.add(i);
+  }
+  if(shmHi){
+    for(const i of all){
+      if(!bShmLockable(i)&&bMem[i]<SH.MEM_KEEP)continue;
+      bShmBypass=true;const q=bCol[i];bSetCol(i,(q>>16)&255,(q>>8)&255,q&255);bShmBypass=false;
+      cells[i].s=2;bInfl[i]=1;bSmall[i]=1;bRad[i]=0;
+      bHold[i]=Math.max(bHold[i],BC.HOLD_SMALL);bSrc[i]=1;bWallH[i]=Math.max(bWallH[i],90);
+      if(bMutAge[i]>0){bMutAge[i]=0;bMutDau[i]=0;bShmPend.push(i);}   // rescued -> outward daughter re-entry at end of this Evolve
+      bMem[i]=1;bMemTend[i]=bEvolveCount;}
+  }else{
+    for(const i of all){if(bMem[i]>=SH.MEM_KEEP){bSrc[i]=0;bHold[i]=0;bRad[i]=0;cells[i].s=2;bMemTend[i]=bEvolveCount;}}
   }
   joinLassoed=true;hideJoinHint();if(!guideRunning&&!trackedLasso){trackedLasso=true;track('lasso');}
 }
@@ -4331,6 +4470,7 @@ async function runGuide(){
 fit();resizeLasso();
 // bcell-v4-gestures: hint text matches the touch gestures
 // bcell-v5-retap-uncheck
+// bcell-v6-shm-reentry
 if(isBcell()){
   const jh=document.getElementById('joinHint');if(jh)jh.textContent='Drag to pan · pinch to zoom · tap a pixel · double-tap & hold to lasso · then Evolve';
   const fl=document.querySelector('#firstLine .fl-main');if(fl)fl.innerHTML='Tap a pixel you like, or double-tap &amp; hold to lasso a patch, then press <b>Evolve</b>. Drag to pan, pinch to zoom.';
