@@ -12,3 +12,6 @@
 #
 # No favicon.ico file: serve the SVG icon instead of a 404 (it showed as a console error on /live).
 /favicon.ico  /favicon.svg  200
+#
+# Time Machine: history.html is served at /history automatically (pretty URLs). No rule needed:
+# rewriting /history to /history.html loops, because Pages redirects /history.html back to /history.

@@ -9,3 +9,10 @@
 
 /api/*
   Cache-Control: no-store
+
+# Time Machine: a stored snapshot never changes, so it may be cached for a day.
+# (Later rules override the /api/* no-store above.)
+/api/history/*
+  Cache-Control: public, max-age=86400
+/api/history/now
+  Cache-Control: public, max-age=30
