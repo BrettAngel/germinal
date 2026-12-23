@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import * as W from '../lib/wall.js';
 // codec round trip + rounding
 assert.deepEqual(W.qToRgb(W.rgbToQ(255,255,255)), [255,255,255]);
@@ -29,3 +30,19 @@ W.decayWall(w2, 1000+60*400); assert.equal(w2.cells.size, 0, 'everything fades b
 const u=new Uint16Array(W.WT); u[3]=0x8000|123; u[4]=55;
 const lw=W.legacyToWall(W.toB64(new Uint8Array(u.buffer)), 1); assert.equal(lw.cells.size,1); assert.equal(lw.cells.get(3).q,123);
 console.log('wall tests ok');
+
+test('B-cell wall (gw2): colour-agnostic matured cells (l>=2); halved time-only fade; round-trips', () => {
+  const q = W.rgbToQ(200, 40, 90), dark = W.rgbToQ(10, 12, 14);
+  const c = W.matureOnly({ cells: [{ i: 1, l: 1, q }, { i: 2, l: 2, q }, { i: 3, l: 3, q }, { i: 4, l: 3, q: dark }, { i: 5, l: 0, q }], held: 4 });
+  assert.deepEqual(c.cells.map(x => x.i), [2, 3, 4]);
+  const w = W.emptyWallBcell(1000);
+  W.mergeContribBcell(w, c);
+  assert.equal(w.cells.get(2).h, W.BCELL.HOLD[2]); assert.equal(w.cells.get(3).h, W.BCELL.HOLD[3]); assert.equal(w.cells.get(4).h, W.BCELL.HOLD[3]);
+  W.mergeContribBcell(w, { cells: [{ i: 2, l: 2, q }], held: 1 });       // same colour re-exposure reinforces
+  assert.equal(w.cells.get(2).h, W.BCELL.HOLD[2] + W.BCELL.REINFORCE);
+  const back = W.decodeWall(W.encodeWall(w));
+  assert.equal(back.v, 2); assert.ok(W.encodeWall(w).startsWith('gw2.')); assert.equal(back.cells.size, 3);
+  W.decayWall(back, 1000 + 60 * 4 * 10);                                // 40 h at 0.25/h = 10 units (halved waning)
+  assert.equal(back.cells.get(3).h, W.BCELL.HOLD[3] - 10);
+  assert.ok(W.encodeWall(W.emptyWall(0)).startsWith('gw1.'));           // gw1 untouched
+});

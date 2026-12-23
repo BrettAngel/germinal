@@ -1291,6 +1291,17 @@ function getSeed(theme){
     {type:'radial',cx:.3,cy:.3,r:.4,c0:`hsl(${(hue+40)%360},65%,45%)`,c1:`hsl(${hue},40%,10%)`},
   ],noise:Array.from({length:8},(_,i)=>`hsl(${(hue+i*18)%360},${55+i*3}%,${30+i*6}%)`)};
 }
+// B-cell theme only (Brett, Dec 17): the starting canvas and every re-randomised cell is a random
+// coloured pixel from the full spectrum, no hue privileged. Other themes keep the near-black substrate.
+function bcellSubstrate(){
+  // bcell-v3-drift-port: pure uniform full-spectrum HSV (h~U[0,360), s~U[0,1], v~U[0,1]) — includes true blacks, greys, whites
+  const h=Math.random()*360, sat=Math.random(), v=Math.random();
+  const c=v*sat, x=c*(1-Math.abs((h/60)%2-1)), m=v-c; let r,g,b;
+  if(h<60)[r,g,b]=[c,x,0];else if(h<120)[r,g,b]=[x,c,0];else if(h<180)[r,g,b]=[0,c,x];
+  else if(h<240)[r,g,b]=[0,x,c];else if(h<300)[r,g,b]=[x,0,c];else [r,g,b]=[c,0,x];
+  return r2h(Math.round((r+m)*255),Math.round((g+m)*255),Math.round((b+m)*255));
+}
+function randSubstrate(){return isBcell()?bcellSubstrate():substrateColour();}
 function seedCanvas(){
   // ── TRUE DARK START, FULL-SPECTRUM SUBSTRATE ──
   // Canvas begins near-black. The faint noise spans the ENTIRE colour
@@ -1302,7 +1313,7 @@ function seedCanvas(){
 
 
   for(let i=0;i<WT;i++){
-    cells[i]={c:substrateColour(),s:0};
+    cells[i]={c:randSubstrate(),s:0};
   }
 }
 // One cell of the true random substrate (unchanged distribution: near-black base,
@@ -1344,7 +1355,7 @@ function initCells(){
   affinityPerCell=new Float32Array(WT);
   userOwnedCells=new Set();
   userScore=0;generationLog=[];historyLayers=[];
-  seedCanvas();
+  seedCanvas();bReset();
 }
 
 // ── Stats ──
@@ -1625,6 +1636,7 @@ function buildRecogField(){
 // Skips recog field entirely — just pure stochastic colour drift.
 // ~10× faster than stepGen(). Used during the void before any selection.
 function stepGenFast(){
+  if(isBcell())return; // bcell: no genesis drift or theme-palette (hsl) injection; the colourful random start stays as seeded
   const tp=themePal();
   for(let i=0;i<WT;i++){
     if(cells[i].s>0)continue;         // skip stabilised cells
@@ -1785,6 +1797,7 @@ function stepCascade(ox, oy, radius, intensity){
 }
 
 function stepGenFast(){
+  if(isBcell())return; // bcell: no genesis drift or theme-palette (hsl) injection; the colourful random start stays as seeded
   const tp=themePal();
   for(let i=0;i<WT;i++){
     if(cells[i].s>0)continue;         // skip stabilised cells
@@ -1809,7 +1822,583 @@ function stepGenFast(){
   generation++;
   // Don't call scoreGeneration during fast void — nothing to score
 }
+
+// ═══════════════════════════════════════════════════════════════════
+// B-CELL RULES v3 (bcell-v3-drift-port, theme 'bcell' only).
+// Ported from tuned Red Queen / Antigenic Drift B-cell engine (halved antibody-waning cadence):
+//  1 Pure uniform full-spectrum HSV substrate (including true blacks, greys, whites) for start & apoptosis.
+//  2 Collinear same-colour pixel chain rule (3+ lined-up small picks -> narrow ~1.12px filament + survival).
+//  3 Sub-clonal affinity pruning (Tfh help starvation) + Homeostatic niche resolution (PRUNE_R=6, SIM_D=45, refractory cooldown).
+//  4 Same-colour patch reinforcement (7..40 px) without grey-averaging or self-pruning (big lassos >40 never leak to wall).
+//  5 Vacated-niche clonal expansion (~1.52x reach through vacated niches, stopping cleanly at spines & established contrasting walls).
+//  6 Surface-tension speck & 1-pixel pinhole cleanup + apoptosis back to pure uniform randomness.
+//  7 Gentle antibody waning at HALVED cadence (1 hold unit per 4 Evolves).
+// ═══════════════════════════════════════════════════════════════════
+const BC={
+  R:12,P1:0.85,HOLD_SMALL:3,HOLD_BIG:2,SMALL:4,SIM_D:45,MATURE:0.5,STABLE_HOLD:2,STABLE_RAND:0.0025,WALL_SIM:0.5, // bcell-v6: Run B lush growth
+  FIL_MIN_NB:2,PRUNE_R:6,PRUNE_CLUMP_MIN:9999,PRUNE_SPREAD_R:2.3,
+  NICHE_TTL:14,NICHE_REACH:1.52,SPINE_TTL:14,REFRAC_TTL:12,WALL_PROTECT:75,
+  PATCH_MIN:7,WANE_EVERY:14
+};
+const bInfl=new Uint8Array(WT),bSmall=new Uint8Array(WT),bHold=new Uint8Array(WT),bSrc=new Uint8Array(WT);
+const bRad=new Float32Array(WT),bPow=new Float32Array(WT),bSim=new Float32Array(WT);
+const bNd=new Float32Array(WT),bNear=new Int32Array(WT),bQ=new Int32Array(WT),bFrom=new Uint8Array(WT);
+const bCol=new Int32Array(WT),bFil=new Uint8Array(WT),bWallH=new Uint8Array(WT);
+const bNiche=new Uint8Array(WT),bSpine=new Uint8Array(WT),bRefrac=new Uint8Array(WT),bFromNiche=new Uint8Array(WT);
+let bPicks=[],bOutlines=[],bEvolveCount=0,bColSynced=false;
+
+// ═══════════════════════════════════════════════════════════════════
+// bcell-v6-shm-reentry (Brett, Dec 20): Dark-Zone somatic hypermutation + mutant-only memory locks + outward daughter re-entry.
+// Local v9 rules + 10-generation wash grace period for newborn hypermutants. Theme 'bcell' only.
+//  1 Every human Evolve pick opens a germinal-centre hotspot (gcActive=25) within radius 6 of the pick.
+//  2 Inside mature cells of an active hotspot, rare 1-pixel hypermutants appear (~0.012/gen; ~0.0012/gen elsewhere):
+//    half subtle affinity-refining shading shifts, half bold structural contrast shifts (pure full-spectrum HSV).
+//  3 Newborn unselected mutants (mutAge 1..10) are shielded from broad washes, bridges, speck flips and random apoptosis,
+//    so a person zooming in has time to spot and tap them. After that, washes flow over them; unselected mutants
+//    reabsorb to their saved original colour after ~30 gens in active hotspots (~10 gens when quiet).
+//  4 An individual pixel pick (n<=2) on an actual hypermutant inside a mature patch (>=5 mature neighbours) with
+//    fewer than 3 memory neighbours locks it as a high-affinity memory cell (mem=1): 1 pixel, no spread, never clumping.
+//  5 Washes, bridges, speck flips and diffusion flow around memory cells. Untended memory decays ~3.5x slower than
+//    ordinary stability, then rejoins ordinary apoptosis back to pure random noise.
+//  6 A rescued hypermutant re-enters the dark zone beside itself: 1-2 daughter hypermutants on adjacent mature
+//    non-memory pixels (<=1 memory neighbour), inheriting its contrasting tone, so sharp 1-pixel lines can chain.
+// ═══════════════════════════════════════════════════════════════════
+const bMem=new Float32Array(WT),bMemTend=new Int32Array(WT).fill(-9999);
+const bMutAge=new Uint8Array(WT),bGcActive=new Uint8Array(WT),bMutTTL=new Uint8Array(WT),bMutDau=new Uint8Array(WT);
+const bMutOrig=new Int32Array(WT);
+let bShmPend=[],bShmBypass=false;
+const SH={SHM_ACTIVE:0.012,SHM_PASSIVE:0.0012,GRACE:10,GC_TTL:25,GC_R:6,LOCAL_CAP:2,
+  TTL_ACT_MIN:28,TTL_ACT_SPAN:7,TTL_QUIET_MIN:8,TTL_QUIET_SPAN:3,INTERIOR:5,MEM_NB_CAP:3,DAU_GC:35,DAU_CONTRAST:45,MEM_KEEP:0.4};
+function bShmReset(){
+  bMem.fill(0);bMemTend.fill(-9999);bMutAge.fill(0);bGcActive.fill(0);bMutTTL.fill(0);bMutDau.fill(0);bMutOrig.fill(0);bShmPend=[];
+}
+// Newborn unselected hypermutant still inside its wash grace period.
+function bGrace(i){const a=bMutAge[i];return a>0&&a<=SH.GRACE&&bMem[i]<SH.MEM_KEEP;}
+function bShmRgb2Hsv(r,g,b){r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;let h=0;
+  if(d){if(mx===r)h=60*(((g-b)/d)%6);else if(mx===g)h=60*((b-r)/d+2);else h=60*((r-g)/d+4);}return[((h%360)+360)%360,mx?d/mx:0,mx];}
+function bShmHsv2Rgb(h,s,v){h=((h%360)+360)%360;s=Math.max(0,Math.min(1,s));v=Math.max(0,Math.min(1,v));const c=v*s,x=c*(1-Math.abs((h/60)%2-1)),m=v-c;let r,g,b;
+  if(h<60){r=c;g=x;b=0;}else if(h<120){r=x;g=c;b=0;}else if(h<180){r=0;g=c;b=x;}else if(h<240){r=0;g=x;b=c;}else if(h<300){r=x;g=0;b=c;}else{r=c;g=0;b=x;}
+  return[Math.round((r+m)*255),Math.round((g+m)*255),Math.round((b+m)*255)];}
+// count 8-neighbours: arr===null -> mature cells (s>=thr); else arr[j]>=thr
+function bShmNb(i,arr,thr){const c=i%WC,r=(i/WC)|0;let k=0;
+  for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;const j=ny*WC+nx;if(arr===null?cells[j].s>=thr:arr[j]>=thr)k++;}}
+  return k;}
+// Mutant-only interior lock: mature interior, fewer than 3 memory neighbours, and an actual hypermutant.
+function bShmLockable(i){
+  if(bShmNb(i,null,2)<SH.INTERIOR)return false;
+  if(bShmNb(i,bMem,SH.MEM_KEEP)>=SH.MEM_NB_CAP)return false;
+  return bMutAge[i]>0;}
+function bShmMutate(i,passive){
+  const v=bCol[i];let h,s,va;[h,s,va]=bShmRgb2Hsv((v>>16)&255,(v>>8)&255,v&255);
+  const sg=()=>Math.random()<0.5?-1:1;
+  if(Math.random()<0.5){
+    h+=sg()*(14+16*Math.random());s+=sg()*(0.15+0.15*Math.random());va+=sg()*(0.18+0.17*Math.random());
+  }else{
+    if(Math.random()<0.6){const dark=va>0.5?Math.random()<0.7:Math.random()<0.3;if(dark){va=0.04+0.14*Math.random();s*=0.6;}else{va=0.9+0.1*Math.random();s*=0.35;}}
+    else h+=sg()*(60+90*Math.random());
+  }
+  const o=bShmHsv2Rgb(h,s,va);
+  bMutOrig[i]=v;bShmBypass=true;bSetCol(i,o[0],o[1],o[2]);bShmBypass=false;
+  bMutAge[i]=1;bMutDau[i]=0;
+  bMutTTL[i]=passive?(SH.TTL_QUIET_MIN+Math.floor(Math.random()*SH.TTL_QUIET_SPAN)):(SH.TTL_ACT_MIN+Math.floor(Math.random()*SH.TTL_ACT_SPAN));}
+function bShmWashAvg(j){const c=j%WC,r=(j/WC)|0;let sr=0,sg=0,sb=0,n=0;
+  for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;const k=ny*WC+nx;
+    if(bMem[k]>=SH.MEM_KEEP||bMutAge[k]>0)continue;const v=bCol[k];sr+=(v>>16)&255;sg+=(v>>8)&255;sb+=v&255;n++;}}
+  if(!n){for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;const v=bCol[ny*WC+nx];sr+=(v>>16)&255;sg+=(v>>8)&255;sb+=v&255;n++;}}}
+  return n?[sr/n,sg/n,sb/n]:[128,128,128];}
+function bShmD(o,a){return Math.hypot(o[0]-a[0],o[1]-a[1],o[2]-a[2]);}
+function bShmDaughter(j,src){
+  const v=bCol[src];let h,s,va;[h,s,va]=bShmRgb2Hsv((v>>16)&255,(v>>8)&255,v&255);
+  h+=(Math.random()*2-1)*10;
+  let o=bShmHsv2Rgb(h,s,va);const avg=bShmWashAvg(j);
+  if(bShmD(o,avg)<SH.DAU_CONTRAST){
+    const lum=(avg[0]*0.3+avg[1]*0.59+avg[2]*0.11)/255;let best=o,bd=bShmD(o,avg);
+    const tries=[[h,Math.max(s,0.2),lum>0.5?0.05:0.97],[h,Math.max(s,0.2),lum>0.5?0.97:0.05],[h+180,Math.max(s,0.6),lum>0.5?0.25:0.9],[h+60,0.9,lum>0.5?0.3:0.95],[h-60,0.9,lum>0.5?0.3:0.95]];
+    for(const t of tries){const q=bShmHsv2Rgb(t[0],t[1],t[2]);const d=bShmD(q,avg);if(d>bd){bd=d;best=q;}if(bd>=SH.DAU_CONTRAST)break;}
+    o=best;}
+  bMutOrig[j]=bCol[j];bShmBypass=true;bSetCol(j,o[0],o[1],o[2]);bShmBypass=false;
+  bMutAge[j]=1;bMutDau[j]=1;bMutTTL[j]=SH.TTL_ACT_MIN+Math.floor(Math.random()*SH.TTL_ACT_SPAN);
+  bGcActive[j]=Math.max(bGcActive[j],SH.DAU_GC);cells[j].s=2;}
+function bShmReentry(i){const c=i%WC,r=(i/WC)|0;const cand=[];
+  for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;const j=ny*WC+nx;
+    if(cells[j].s<2||bMem[j]>=SH.MEM_KEEP||bMutAge[j]>0)continue;if(bShmNb(j,bMem,SH.MEM_KEEP)>1)continue;cand.push({j,k:Math.random()});}}
+  if(!cand.length)return;
+  cand.sort((a,b)=>a.k-b.k);const n=Math.min(cand.length,Math.random()<0.5?1:2);
+  for(let k=0;k<n;k++)bShmDaughter(cand[k].j,i);}
+// Dark zone: age & reabsorb unselected mutants, spawn new hypermutants, cool hotspots.
+function bShmDarkZone(){
+  for(let i=0;i<WT;i++){
+    if(bMutAge[i]>0){
+      if(bMutAge[i]<255)bMutAge[i]++;
+      const ttl=(bGcActive[i]>0)?bMutTTL[i]:Math.min(bMutTTL[i],SH.TTL_QUIET_MIN+((Math.random()*SH.TTL_QUIET_SPAN)|0));
+      if(bMutAge[i]>ttl){
+        const c=i%WC,r=(i/WC)|0;let mat=0;
+        for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;if(cells[ny*WC+nx].s>=2)mat++;}}
+        bShmBypass=true;
+        if(mat>=5&&cells[i].s>=2){const o=bMutOrig[i];bSetCol(i,(o>>16)&255,(o>>8)&255,o&255);cells[i].s=2;} // reabsorb: back to its saved original wash colour
+        else{bRandCell(i);cells[i].s=0;bHold[i]=0;bInfl[i]=0;bFil[i]=0;bWallH[i]=0;}
+        bShmBypass=false;
+        bMutAge[i]=0;bMutDau[i]=0;}
+      continue;}
+    if(cells[i].s<2||bMem[i]>=SH.MEM_KEEP)continue;
+    const active=bGcActive[i]>0;
+    if(Math.random()>=(active?SH.SHM_ACTIVE:SH.SHM_PASSIVE))continue;
+    const c=i%WC,r=(i/WC)|0;let k=0;
+    for(let dy=-2;dy<=2;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;for(let dx=-2;dx<=2;dx++){const nx=c+dx;if(nx<0||nx>=WC)continue;if(bMutAge[ny*WC+nx]>0)k++;}}
+    if(k>=SH.LOCAL_CAP)continue;
+    bShmMutate(i,!active);}
+  for(let i=0;i<WT;i++)if(bGcActive[i]>0)bGcActive[i]--;}
+function bShmEndOfGen(){
+  bShmDarkZone();
+  while(bShmPend.length)bShmReentry(bShmPend.shift());
+  for(let i=0;i<WT;i++){
+    if(bMem[i]>0&&bEvolveCount-bMemTend[i]>BC.WANE_EVERY){bMem[i]*=(1-BC.STABLE_RAND/3.5);
+      if(bMem[i]<SH.MEM_KEEP){bMem[i]=0;bWallH[i]=Math.min(bWallH[i],60);}}}}
+const BB={SMALL_MAX:40,D_MIN:2,D_MAX:26,P:0.35,K:0.28,WIDTH:1.5,CHAIN_MIN:3,CHAIN_MAX:28,CHAIN_COS:0.94,CHAIN_W:1.12,CHAIN_SIM:55};
+function isBcell(){const el=document.getElementById('themeIn');return !!el&&normTheme(el.value)==='bcell';}
+function bReset(){
+  bInfl.fill(0);bSmall.fill(0);bHold.fill(0);bSrc.fill(0);
+  bFil.fill(0);bWallH.fill(0);bNiche.fill(0);bSpine.fill(0);bRefrac.fill(0);bFromNiche.fill(0);
+  bPicks=[];bOutlines=[];bEvolveCount=0;bColSynced=false;
+  bShmReset();
+}
+const BC_SIM_D2=BC.SIM_D*BC.SIM_D;
+function bRGB(hex){const[r,g,b]=h2r(hex);return(r<<16)|(g<<8)|b;}
+function bSyncCol(){for(let i=0;i<WT;i++)bCol[i]=bRGB(cells[i].c);bColSynced=true;}
+function bSetCol(i,r,g,b){
+  if(!bShmBypass&&bMutAge[i]>0&&bMem[i]<SH.MEM_KEEP){
+    const nr=r<0?0:r>255?255:r|0,ng=g<0?0:g>255?255:g|0,nb2=b<0?0:b>255?255:b|0;
+    if(((nr<<16)|(ng<<8)|nb2)!==bCol[i]){
+      if(bMutAge[i]<=SH.GRACE)return;          // 10-gen wash grace: newborn mutant keeps its colour
+      bMutAge[i]=0;bMutDau[i]=0;}}              // older unselected mutant: wash flows over it
+  const rr=r<0?0:r>255?255:r|0, gg=g<0?0:g>255?255:g|0, bb=b<0?0:b>255?255:b|0;
+  bCol[i]=(rr<<16)|(gg<<8)|bb; cells[i].c=r2h(rr,gg,bb);
+}
+function bSetHex(i,hex){cells[i].c=hex;bCol[i]=bRGB(hex);}
+function bRandCell(i){
+  const h=Math.random()*360, sat=Math.random(), v=Math.random();
+  const c=v*sat, x=c*(1-Math.abs((h/60)%2-1)), m=v-c; let r,g,b;
+  if(h<60){r=c;g=x;b=0;}else if(h<120){r=x;g=c;b=0;}else if(h<180){r=0;g=c;b=x;}
+  else if(h<240){r=0;g=x;b=c;}else if(h<300){r=x;g=0;b=c;}else{r=c;g=0;b=x;}
+  bSetCol(i,Math.round((r+m)*255),Math.round((g+m)*255),Math.round((b+m)*255));
+}
+function bDist2(a,b){const dr=((a>>16)&255)-((b>>16)&255),dg=((a>>8)&255)-((b>>8)&255),db=(a&255)-(b&255);return dr*dr+dg*dg+db*db;}
+function bDist(a,b){return Math.sqrt(bDist2(a,b));}
+function bGauss(){let u=0,v=0;while(!u)u=Math.random();while(!v)v=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+// count of 8 neighbours within SIM_D of cell i (fast integer mirror, squared distance)
+function bMatchNb(i){
+  const c=i%WC,r=(i/WC)|0,me=bCol[i];let k=0;
+  for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;const row=ny*WC;
+    for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;if(bDist2(me,bCol[row+nx])<=BC_SIM_D2)k++;}}
+  return k;
+}
+function bLocalSim(i){
+  const c=i%WC,r=(i/WC)|0,me=bCol[i];let k=0,n=0;
+  for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;const row=ny*WC;
+    for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;n++;if(bDist2(me,bCol[row+nx])<=BC_SIM_D2)k++;}}
+  return n?k/n:0;
+}
+// Brett's collinear same-colour pixel chain rule: 3+ lined-up similar-colour small picks bridge into a razor-thin filament.
+function bChainBridge(){
+  const pk=bPicks.filter(q=>q.n<=BC.SMALL&&q.hold>0); if(pk.length<3)return;
+  const colOf=q=>((q.c[0]&255)<<16)|((q.c[1]&255)<<8)|(q.c[2]&255);
+  const segs=[];
+  for(let a=0;a<pk.length;a++){
+    const A=pk[a],ca=colOf(A);
+    for(let b=0;b<pk.length;b++){
+      if(b===a)continue; const B=pk[b];
+      if(bDist(ca,colOf(B))>BB.CHAIN_SIM)continue;
+      const v1x=B.x-A.x,v1y=B.y-A.y,L1=Math.hypot(v1x,v1y);
+      if(L1<BB.CHAIN_MIN||L1>BB.CHAIN_MAX)continue;
+      for(let c=0;c<pk.length;c++){
+        if(c===a||c===b)continue; const C=pk[c];
+        if(bDist(colOf(B),colOf(C))>BB.CHAIN_SIM)continue;
+        const v2x=C.x-B.x,v2y=C.y-B.y,L2=Math.hypot(v2x,v2y);
+        if(L2<BB.CHAIN_MIN||L2>BB.CHAIN_MAX)continue;
+        const cos=(v1x*v2x+v1y*v2y)/(L1*L2);
+        if(cos>=BB.CHAIN_COS){segs.push([A,B],[B,C]);}
+      }
+    }
+  }
+  if(!segs.length)return;
+  const done=new Set();
+  for(const[A,B] of segs){
+    const key=A.x+','+A.y+'-'+B.x+','+B.y; if(done.has(key))continue; done.add(key);
+    const vx=B.x-A.x,vy=B.y-A.y,L=Math.hypot(vx,vy),L2=L*L||1;
+    const w=BB.CHAIN_W;
+    const x0=Math.max(0,Math.floor(Math.min(A.x,B.x)-w-1)),x1=Math.min(WC-1,Math.ceil(Math.max(A.x,B.x)+w+1));
+    const y0=Math.max(0,Math.floor(Math.min(A.y,B.y)-w-1)),y1=Math.min(WR-1,Math.ceil(Math.max(A.y,B.y)+w+1));
+    for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+      const i=y*WC+x;if(bMem[i]>=SH.MEM_KEEP||bGrace(i))continue;
+      const t=Math.max(0,Math.min(1,((x-A.x)*vx+(y-A.y)*vy)/L2));
+      const d=Math.hypot(x-(A.x+t*vx),y-(A.y+t*vy));
+      if(d>w)continue;
+      const cr=A.c[0]+(B.c[0]-A.c[0])*t,cg=A.c[1]+(B.c[1]-A.c[1])*t,cb=A.c[2]+(B.c[2]-A.c[2])*t;
+      const cur=bCol[i],r0=(cur>>16)&255,g0=(cur>>8)&255,b0=cur&255;
+      const k=0.72+0.24*(1-d/w);
+      bSetCol(i,Math.round(r0+(cr-r0)*k),Math.round(g0+(cg-g0)*k),Math.round(b0+(cb-b0)*k));
+      bInfl[i]=1;bFil[i]=1;bSpine[i]=Math.max(bSpine[i],BC.SPINE_TTL);
+      bNiche[i]=0;bRefrac[i]=Math.max(bRefrac[i],BC.REFRAC_TTL);
+      cells[i].s=2;bHold[i]=Math.max(bHold[i],BC.STABLE_HOLD);
+      bWallH[i]=Math.max(bWallH[i],65);
+    }
+  }
+}
+// Gentle pairwise bridge between nearby small picks (respects protected spines & established contrasting walls)
+function bBridge(){
+  const pk=bPicks.filter(q=>q.n<=BB.SMALL_MAX&&q.hold>0); if(pk.length<2)return;
+  for(let a=0;a<pk.length;a++)for(let b=a+1;b<pk.length;b++){
+    const A=pk[a],B=pk[b],vx=B.x-A.x,vy=B.y-A.y,L=Math.hypot(vx,vy);
+    const gap=L-A.r-B.r; if(gap<BB.D_MIN||gap>BB.D_MAX)continue;
+    const fade=1-gap/BB.D_MAX, sizeF=1/Math.pow(Math.max(A.n,B.n),0.2);
+    const x0=Math.max(0,Math.floor(Math.min(A.x,B.x)-BB.WIDTH-1)),x1=Math.min(WC-1,Math.ceil(Math.max(A.x,B.x)+BB.WIDTH+1));
+    const y0=Math.max(0,Math.floor(Math.min(A.y,B.y)-BB.WIDTH-1)),y1=Math.min(WR-1,Math.ceil(Math.max(A.y,B.y)+BB.WIDTH+1));
+    for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+      const i=y*WC+x; if((bSrc[i]&&bHold[i]>0)||bSpine[i]>0||bMem[i]>=SH.MEM_KEEP||bGrace(i))continue;
+      const t=Math.max(0,Math.min(1,((x-A.x)*vx+(y-A.y)*vy)/(L*L||1)));
+      const d=Math.hypot(x-(A.x+t*vx),y-(A.y+t*vy)); if(d>BB.WIDTH)continue;
+      const cr=A.c[0]+(B.c[0]-A.c[0])*t, cg=A.c[1]+(B.c[1]-A.c[1])*t, cb=A.c[2]+(B.c[2]-A.c[2])*t;
+      const targ=((cr&255)<<16)|((cg&255)<<8)|(cb&255);
+      if(bWallH[i]>=BC.WALL_PROTECT&&bDist(bCol[i],targ)>BC.SIM_D)continue;
+      const p=BB.P*fade*sizeF*(1-d/(BB.WIDTH+0.5));
+      if(Math.random()>=p)continue;
+      const cur=bCol[i],r0=(cur>>16)&255,g0=(cur>>8)&255,b0=cur&255, k=BB.K+0.2*fade;
+      bSetCol(i,Math.round(r0+(cr-r0)*k),Math.round(g0+(cg-g0)*k),Math.round(b0+(cb-b0)*k));
+      bInfl[i]=1;if(bLocalSim(i)>=BC.MATURE){cells[i].s=2;bHold[i]=Math.max(bHold[i],BC.STABLE_HOLD);bWallH[i]=Math.max(bWallH[i],45);}
+    }
+  }
+}
+// Surface-tension speck cleanup, 1-pixel pinhole heal, and halved antibody waning
+function bApoptosisAndTension(){
+  const waneNow=(bEvolveCount%BC.WANE_EVERY===0);
+  for(let i=0;i<WT;i++){
+    if(bNiche[i]>0)bNiche[i]--;
+    if(bSpine[i]>0)bSpine[i]--;
+    if(bRefrac[i]>0)bRefrac[i]--;
+    if(waneNow&&bWallH[i]>0&&!(bSrc[i]&&bHold[i]>0))bWallH[i]--;
+  }
+  const flips=[];
+  for(let i=0;i<WT;i++){
+    if(bNiche[i]>0||(bSrc[i]&&bHold[i]>0)||bSpine[i]>0||bMem[i]>=SH.MEM_KEEP||bMutAge[i]>0)continue; // living hypermutants are exempt from speck cleanup until their TTL ends
+    const c=i%WC,r=(i/WC)|0;
+    if(cells[i].s>=2){
+      const match=bMatchNb(i);
+      const minNb=bFil[i]?BC.FIL_MIN_NB:2;
+      if(match<minNb){
+        // Check if >=6 stable neighbours agree on another colour (surface-tension speck flip)
+        let bestCol=-1,bestCnt=0,sr=0,sg=0,sb=0;
+        const nbs=[];
+        for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;const row=ny*WC;
+          for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;
+            const j=row+nx;if(cells[j].s>=2)nbs.push(bCol[j]);}}
+        if(nbs.length>=6){
+          for(let a=0;a<nbs.length;a++){
+            let cnt=0,tr=0,tg=0,tb=0;
+            for(let b=0;b<nbs.length;b++)if(bDist(nbs[a],nbs[b])<=BC.SIM_D){cnt++;tr+=(nbs[b]>>16)&255;tg+=(nbs[b]>>8)&255;tb+=nbs[b]&255;}
+            if(cnt>bestCnt){bestCnt=cnt;bestCol=nbs[a];sr=tr/cnt;sg=tg/cnt;sb=tb/cnt;}
+          }
+        }
+        if(bestCnt>=6)flips.push([i,1,Math.round(sr),Math.round(sg),Math.round(sb)]);
+        else if(match<=1)flips.push([i,0,0,0,0]); // isolated speck -> apoptose to pure uniform randomness
+      }
+    }else if(bHold[i]===0){
+      // 1-pixel pinhole heal: unstable cell surrounded by >=6 mutually matching stable neighbours
+      const nbs=[];
+      for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;const row=ny*WC;
+        for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;
+          const j=row+nx;if(cells[j].s>=2)nbs.push(bCol[j]);}}
+      if(nbs.length>=6){
+        let bestCnt=0,sr=0,sg=0,sb=0;
+        for(let a=0;a<nbs.length;a++){
+          let cnt=0,tr=0,tg=0,tb=0;
+          for(let b=0;b<nbs.length;b++)if(bDist(nbs[a],nbs[b])<=BC.SIM_D){cnt++;tr+=(nbs[b]>>16)&255;tg+=(nbs[b]>>8)&255;tb+=nbs[b]&255;}
+          if(cnt>bestCnt){bestCnt=cnt;sr=tr/cnt;sg=tg/cnt;sb=tb/cnt;}
+        }
+        if(bestCnt>=6)flips.push([i,2,Math.round(sr),Math.round(sg),Math.round(sb)]);
+      }
+    }
+  }
+  for(const f of flips){
+    const i=f[0],kind=f[1];
+    if(kind===0){bRandCell(i);cells[i].s=0;bInfl[i]=0;bFil[i]=0;bWallH[i]=0;}
+    else{bSetCol(i,f[2],f[3],f[4]);cells[i].s=2;bHold[i]=Math.max(bHold[i],BC.STABLE_HOLD);if(kind===1)bFil[i]=0;bWallH[i]=Math.max(bWallH[i],45);}
+  }
+}
+function stepGenBcell(){
+  bEvolveCount++;
+  if(!bColSynced)bSyncCol();
+  bCommitPending();                 // queued picks act only now, on Evolve
+  bChainBridge();
+  bBridge();
+  for(const q of bPicks)q.hold--; bPicks=bPicks.filter(q=>q.hold>0);
+  for(let i=0;i<WT;i++)bSim[i]=bLocalSim(i);
+  // multi-source Dijkstra-like spread; vacated-niche cells expand ~1.52x wider and stop cleanly at spines & established contrasting walls
+  bNd.fill(Infinity);let heap=[];
+  const push=(i,d)=>{heap.push([d,i]);let k=heap.length-1;while(k>0){const p=(k-1)>>1;if(heap[p][0]<=heap[k][0])break;[heap[p],heap[k]]=[heap[k],heap[p]];k=p;}};
+  const pop=()=>{const top=heap[0],last=heap.pop();if(heap.length){heap[0]=last;let k=0;for(;;){let l=2*k+1,r=l+1,m=k;if(l<heap.length&&heap[l][0]<heap[m][0])m=l;if(r<heap.length&&heap[r][0]<heap[m][0])m=r;if(m===k)break;[heap[m],heap[k]]=[heap[k],heap[m]];k=m;}}return top;};
+  for(let i=0;i<WT;i++)if(bSrc[i]&&bHold[i]>0){
+    bNd[i]=0;bNear[i]=bCol[i];bFrom[i]=bSmall[i];
+    // detect if this source sits inside or right next to a vacated niche
+    let nearN=bNiche[i]>0?1:0;
+    if(!nearN){const c=i%WC,r=(i/WC)|0;for(let dy=-2;dy<=2&&!nearN;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;const row=ny*WC;
+      for(let dx=-2;dx<=2;dx++){const nx=c+dx;if(nx<0||nx>=WC)continue;if(bNiche[row+nx]>0){nearN=1;break;}}}}
+    bFromNiche[i]=nearN;
+    push(i,0);
+  }
+  while(heap.length){const[d,i]=pop();if(d>bNd[i])continue;const c=i%WC,r=(i/WC)|0,srcCol=bNear[i],inN=bFromNiche[i];
+    for(let dy=-1;dy<=1;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;const row=ny*WC;
+      for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;const j=row+nx;
+        // Stop cleanly at protected spines and established contrasting walls
+        if(bMem[j]>=SH.MEM_KEEP||bGrace(j))continue;
+        if(bSpine[j]>0&&bDist(bCol[j],srcCol)>BC.SIM_D)continue;
+        if(bWallH[j]>=BC.WALL_PROTECT&&bDist(bCol[j],srcCol)>BC.SIM_D)continue;
+        const step=(dx&&dy)?1.4142:1;
+        const reach=(bNiche[j]>0&&inN)?bRad[i]*BC.NICHE_REACH:bRad[i];
+        const nd=d+step/reach;
+        if(nd<1&&nd<bNd[j]){bNd[j]=nd;bNear[j]=srcCol;bPow[j]=bPow[i];bRad[j]=bRad[i];bFrom[j]=bFrom[i];bFromNiche[j]=inN;push(j,nd);}}}}
+  for(let i=0;i<WT;i++){
+    if(bMem[i]>=SH.MEM_KEEP){ if(bHold[i]>0){bHold[i]--;if(bHold[i]===0)bSrc[i]=0;} cells[i].s=2; continue; }
+    if(bHold[i]>0){
+      if(--bHold[i]===0){
+        bSrc[i]=0;
+        const ok=bFil[i]?(bMatchNb(i)>=BC.FIL_MIN_NB):(bSim[i]>=BC.MATURE);
+        cells[i].s=ok?2:0;
+      }else cells[i].s=bSrc[i]?1:Math.max(cells[i].s,2);
+      continue;
+    }
+    const d=bNd[i];
+    if(d<1){
+      const inVac=bNiche[i]>0;
+      // Protect established contrasting walls and spines from casual overwrite
+      if(bMem[i]>=SH.MEM_KEEP||bGrace(i)){
+        // memory cells and newborn hypermutants (wash grace) stay intact
+      }else if(!inVac&&(bSpine[i]>0||(bWallH[i]>=BC.WALL_PROTECT&&bDist(bCol[i],bNear[i])>BC.SIM_D))){
+        // keep established cell intact
+      }else{
+        const p=Math.min(0.98,bPow[i]*BC.P1*(inVac?1.25:1)*Math.pow(1-d,inVac?1.4:2));
+        if(Math.random()<p){
+          const v=bNear[i],cur=bCol[i],r0=(cur>>16)&255,g0=(cur>>8)&255,b0=cur&255;
+          const jit=inVac?5:8;
+          const r1=((v>>16)&255)+bGauss()*jit,g1=((v>>8)&255)+bGauss()*jit,b1=(v&255)+bGauss()*jit;
+          const k=inVac?(0.68+0.26*(1-d)):(0.45+0.35*(1-d));
+          bSetCol(i,Math.round(r0+(r1-r0)*k),Math.round(g0+(g1-g0)*k),Math.round(b0+(b1-b0)*k));
+          if(bFrom[i])bInfl[i]=1;
+          const matured=inVac?(bMatchNb(i)>=2):(bLocalSim(i)>=BC.MATURE);
+          if(matured){
+            cells[i].s=2;bHold[i]=BC.STABLE_HOLD;
+            bWallH[i]=Math.min(255,Math.max(bWallH[i],55)+6);
+            if(inVac){bNiche[i]=0;bRefrac[i]=BC.REFRAC_TTL;}
+          }
+          continue;
+        }
+      }
+    }
+    const stable=cells[i].s>=2;
+    if(stable){
+      const ok=bMutAge[i]>0||(bFil[i]?(bMatchNb(i)>=BC.FIL_MIN_NB):(bSim[i]>=BC.MATURE)); // living hypermutants stay mature until their TTL ends
+      cells[i].s=ok?Math.max(cells[i].s,2):0;
+      const randP=(bSpine[i]>0||bMutAge[i]>0)?0:(bWallH[i]>=BC.WALL_PROTECT?BC.STABLE_RAND*0.15:BC.STABLE_RAND);
+      if(Math.random()<randP){bRandCell(i);cells[i].s=0;bInfl[i]=0;bFil[i]=0;bWallH[i]=0;}
+      continue;
+    }
+    cells[i].s=0;
+    if(Math.random()<FAR_RANDOM)bRandCell(i);
+  }
+  bApoptosisAndTension();
+  bShmEndOfGen();
+  generation++;
+  scoreGeneration();
+}
+function applyLassoBcell(tap){
+  // bcell-v4-gestures: selecting NEVER changes canvas pixels. The pick is only queued (with its outline);
+  // pruning, patch reinforcement and source activation run at the start of the next Evolve (bCommitPick).
+  if(!bColSynced)bSyncCol();
+  let all=[];
+  if(tap){
+    const p=lassoPts[0],wx=(p.x-panX)/zoom,wy=(p.y-panY)/zoom;
+    const c=Math.floor(wx/CS),r=Math.floor(wy/CS);
+    if(c>=0&&r>=0&&c<WC&&r<WR)all=[r*WC+c];
+  }else{
+    const wp=lassoPts.map(p=>({x:(p.x-panX)/zoom,y:(p.y-panY)/zoom}));
+    const wxs=wp.map(p=>p.x),wys=wp.map(p=>p.y);
+    const minC=Math.max(0,Math.floor(Math.min(...wxs)/CS)),maxC=Math.min(WC-1,Math.ceil(Math.max(...wxs)/CS));
+    const minR=Math.max(0,Math.floor(Math.min(...wys)/CS)),maxR=Math.min(WR-1,Math.ceil(Math.max(...wys)/CS));
+    for(let r=minR;r<=maxR;r++)for(let c=minC;c<=maxC;c++)if(ptInPoly(c*CS+CS/2,r*CS+CS/2,wp))all.push(r*WC+c);
+  }
+  const n=all.length;if(!n)return null;
+  const pick={pending:true,all,tap:!!tap,hold:0};
+  bPicks.push(pick);
+  const outline=tap?{tap:all[0]}:{pts:lassoPts.map(p=>({x:(p.x-panX)/zoom,y:(p.y-panY)/zoom}))};
+  outline.pick=pick; bOutlines.push(outline);
+  for(const i of all){pendingCells.add(i);}
+  updateStats();
+  joinLassoed=true;hideJoinHint();if(!guideRunning&&!trackedLasso){trackedLasso=true;track('lasso');}
+  showToast(n===1?'1 pixel chosen — press Evolve':n+' cells chosen — press Evolve');
+  return pick;
+}
+// bcell-v5-retap-uncheck (Brett, Dec 19): re-tapping a selected pixel, or tapping inside a selected lasso area,
+// unchecks that one queued selection (most recently added first if they overlap). Canvas pixels are untouched.
+function bPickAtScreen(vx,vy){
+  const wx=(vx-panX)/zoom, wy=(vy-panY)/zoom;
+  for(let k=bOutlines.length-1;k>=0;k--){
+    const o=bOutlines[k]; if(!o.pick||!o.pick.pending)continue;
+    if(o.tap!==undefined){
+      const x=(o.tap%WC)*CS,y=((o.tap/WC)|0)*CS,m=Math.max(2/zoom,5/zoom-CS/2); // same box as the drawn tap outline
+      if(wx>=x-m&&wx<=x+CS+m&&wy>=y-m&&wy<=y+CS+m)return o.pick;
+    }else{
+      const c=Math.floor(wx/CS),r=Math.floor(wy/CS);
+      if(c>=0&&r>=0&&c<WC&&r<WR&&o.pick.all.includes(r*WC+c))return o.pick;
+      if(o.pts&&o.pts.length>=3&&ptInPoly(wx,wy,o.pts))return o.pick;
+    }
+  }
+  return null;
+}
+// A tap/click at (vx,vy): uncheck the queued selection there, otherwise pick one pixel.
+// Returns {pick, unchecked}: pick = new queued pick (or null), unchecked = the selection that was removed (or null).
+function bTapOrUncheck(vx,vy){
+  const hit=tgNew()?bPickAtScreen(vx,vy):null;
+  if(hit){
+    bDropPick(hit);renderAll();
+    const left=bPicks.filter(q=>q.pending).length;
+    showToast(left?'Selection removed — '+left+' still chosen':'Selection removed');
+    return {pick:null,unchecked:hit};
+  }
+  lassoPts=[{x:vx,y:vy}];
+  const pick=applyLasso(false,true);renderAll();
+  lassoPts=[];
+  return {pick:pick||null,unchecked:null};
+}
+// Undo one queued (not yet evolved) pick: removes its outline and highlight. Canvas pixels are untouched.
+function bDropPick(pick){
+  if(!pick||!pick.pending)return;
+  bPicks=bPicks.filter(q=>q!==pick);
+  bOutlines=bOutlines.filter(o=>o.pick!==pick);
+  const keep=new Set();for(const q of bPicks)if(q.pending)for(const i of q.all)keep.add(i);
+  for(const i of pick.all)if(!keep.has(i))pendingCells.delete(i);
+  updateStats();
+}
+// Commit every queued pick at the start of Evolve: compute colours now, then prune / reinforce / activate sources.
+function bCommitPending(){
+  const todo=bPicks.filter(q=>q.pending); if(!todo.length)return;
+  bPicks=bPicks.filter(q=>!q.pending);
+  for(const q of todo){q.pending=false;bShmCur=q;bCommitPick(q.all);bShmCur=null;}
+}
+let bShmCur=null;
+function bCommitPick(all){
+  const n=all.length;if(!n)return;
+  const allSet=new Set(all);
+  // bcell-v6 SHM: every human Evolve pick opens a hotspot (radius 6) for GC_TTL generations
+  for(const i of all){const c=i%WC,r=(i/WC)|0;
+    for(let dy=-SH.GC_R;dy<=SH.GC_R;dy++){const ny=r+dy;if(ny<0||ny>=WR)continue;for(let dx=-SH.GC_R;dx<=SH.GC_R;dx++){if(dx*dx+dy*dy>SH.GC_R*SH.GC_R)continue;const nx=c+dx;if(nx<0||nx>=WC)continue;bGcActive[ny*WC+nx]=SH.GC_TTL;}}}
+  // individual pixel pick on an actual hypermutant inside a mature patch -> high-affinity memory lock
+  let shmHi=false;
+  if(n<=2)for(const i of all)if(bShmLockable(i))shmHi=true;
+  let sx=0,sy=0,cr=0,cg=0,cb=0;
+  for(const i of all){sx+=i%WC;sy+=(i/WC)|0;const col=bCol[i];cr+=(col>>16)&255;cg+=(col>>8)&255;cb+=col&255;}
+  const cx=sx/n,cy=sy/n;let rr=0.5;for(const i of all)rr=Math.max(rr,Math.hypot(i%WC-cx,(i/WC|0)-cy));
+  // For medium/patch lassos (7..40), find dominant colour cluster instead of averaging random noise to grey
+  let domR=cr/n,domG=cg/n,domB=cb/n,domCnt=0;
+  if(n>=BC.PATCH_MIN&&n<=BB.SMALL_MAX){
+    for(let a=0;a<n;a++){
+      const ca=bCol[all[a]];let cnt=0,tr=0,tg=0,tb=0;
+      for(let b=0;b<n;b++)if(bDist(ca,bCol[all[b]])<=BC.SIM_D){cnt++;const cb0=bCol[all[b]];tr+=(cb0>>16)&255;tg+=(cb0>>8)&255;tb+=cb0&255;}
+      if(cnt>domCnt){domCnt=cnt;domR=tr/cnt;domG=tg/cnt;domB=tb/cnt;}
+    }
+  }
+  const domCol=((domR&255)<<16)|((domG&255)<<8)|(domB&255);
+  bPicks.push({x:cx,y:cy,n,r:rr,c:[domR,domG,domB],hold:n<=BC.SMALL?BC.HOLD_SMALL:BC.HOLD_BIG});
+
+  // Sub-clonal affinity pruning (Tfh help starvation) + Homeostatic niche resolution:
+  // Narrow sub-selection (n<=4) inside a broader stable same-colour clump protects the selected spine
+  // and destabilizes unselected same-colour peripheral cells within PRUNE_R=6 (skipping refractory tissue).
+  let pruned=false;
+  if(n<=BC.SMALL){
+    const pickCol=domCol;
+    const x0=Math.max(0,Math.floor(cx-BC.PRUNE_R)),x1=Math.min(WC-1,Math.ceil(cx+BC.PRUNE_R));
+    const y0=Math.max(0,Math.floor(cy-BC.PRUNE_R)),y1=Math.min(WR-1,Math.ceil(cy+BC.PRUNE_R));
+    const r2=BC.PRUNE_R*BC.PRUNE_R;
+    const peri=[];let clumpCnt=0;
+    for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+      const dx=x-cx,dy=y-cy;if(dx*dx+dy*dy>r2)continue;
+      const j=y*WC+x;
+      if(cells[j].s>=2&&bDist(bCol[j],pickCol)<=BC.SIM_D){
+        clumpCnt++;
+        if(!allSet.has(j)&&bRefrac[j]===0&&bSpine[j]===0){
+          // keep immediate 1px halo around selected spine intact
+          let nearSel=false;
+          for(const s of all){if(Math.hypot(x-(s%WC),y-((s/WC)|0))<=1.2){nearSel=true;break;}}
+          if(!nearSel)peri.push(j);
+        }
+      }
+    }
+    if(clumpCnt>=BC.PRUNE_CLUMP_MIN&&peri.length>0){
+      pruned=true;
+      for(const j of peri){
+        if(bMem[j]>=SH.MEM_KEEP)continue;
+        bRandCell(j);
+        cells[j].s=0;bHold[j]=0;bInfl[j]=0;bFil[j]=0;bWallH[j]=0;
+        bNiche[j]=BC.NICHE_TTL;bRefrac[j]=BC.REFRAC_TTL;
+      }
+    }
+  }
+
+  // Specificity: influence shrinks with selection size (1 cell: radius 12, full strength); pruned spine stays razor-thin (2.3 px)
+  let rad=pruned?BC.PRUNE_SPREAD_R:Math.max(1.5,BC.R*Math.pow(n,-0.25));
+  if(shmHi)rad=0;
+  const pow=Math.pow(n,-0.3);
+  const isPatch=(n>=BC.PATCH_MIN&&n<=BB.SMALL_MAX&&domCnt>=2);
+  for(const i of all){
+    if(n<=BB.SMALL_MAX)bSmall[i]=1; else bSmall[i]=0;
+    bSrc[i]=1;bRad[i]=rad;bPow[i]=pow;
+    bHold[i]=Math.max(bHold[i],n<=BC.SMALL?BC.HOLD_SMALL:BC.HOLD_BIG);
+    cells[i].s=Math.max(cells[i].s,1);
+    if(pruned){
+      bSpine[i]=BC.SPINE_TTL;bFil[i]=1;bInfl[i]=1;bNiche[i]=0;bRefrac[i]=BC.REFRAC_TTL;
+      bWallH[i]=Math.max(bWallH[i],90);cells[i].s=2;
+    }else if(isPatch&&!(bMem[i]>=SH.MEM_KEEP&&!shmHi)){
+      // Same-colour patch reinforcement: reinforce matching cells without averaging random noise to grey
+      if(bDist(bCol[i],domCol)<=BC.SIM_D){
+        const cur=bCol[i],r0=(cur>>16)&255,g0=(cur>>8)&255,b0=cur&255;
+        bSetCol(i,Math.round(r0+(domR-r0)*0.35),Math.round(g0+(domG-g0)*0.35),Math.round(b0+(domB-b0)*0.35));
+        bInfl[i]=1;cells[i].s=2;bWallH[i]=Math.min(255,Math.max(bWallH[i],55)+8);
+      }
+    }
+    userOwnedCells.add(i);
+  }
+  if(shmHi){
+    for(const i of all){
+      if(!bShmLockable(i)&&bMem[i]<SH.MEM_KEEP)continue;
+      bShmBypass=true;const q=bCol[i];bSetCol(i,(q>>16)&255,(q>>8)&255,q&255);bShmBypass=false;
+      cells[i].s=2;bInfl[i]=1;bSmall[i]=1;bRad[i]=0;
+      bHold[i]=Math.max(bHold[i],BC.HOLD_SMALL);bSrc[i]=1;bWallH[i]=Math.max(bWallH[i],90);
+      if(bMutAge[i]>0){bMutAge[i]=0;bMutDau[i]=0;bShmPend.push(i);}   // rescued -> outward daughter re-entry at end of this Evolve
+      bMem[i]=1;bMemTend[i]=bEvolveCount;}
+  }else{
+    for(const i of all){if(bMem[i]>=SH.MEM_KEEP){bSrc[i]=0;bHold[i]=0;bRad[i]=0;cells[i].s=2;bMemTend[i]=bEvolveCount;}}
+  }
+  joinLassoed=true;hideJoinHint();if(!guideRunning&&!trackedLasso){trackedLasso=true;track('lasso');}
+}
+// Wall: only stable, matured cells around this visitor's SMALL picks (or filaments/bridges). Big lassos (>40) never leak to the wall.
+function buildContributionBcell(){
+  bSyncCol();
+  const out=[];
+  for(let i=0;i<WT;i++){
+    if(!bInfl[i]||cells[i].s<2)continue;
+    const ok=bFil[i]?(bMatchNb(i)>=BC.FIL_MIN_NB):(bLocalSim(i)>=BC.WALL_SIM);
+    if(!ok)continue;
+    const col=bCol[i];out.push({i,l:bSmall[i]||bFil[i]?3:2,q:rgbQ((col>>16)&255,(col>>8)&255,col&255)});
+  }
+  for(const i of userOwnedCells){
+    if(bSmall[i]&&!bInfl[i]){
+      const ok=bFil[i]?(bMatchNb(i)>=BC.FIL_MIN_NB):(bLocalSim(i)>=BC.WALL_SIM);
+      if(ok){const col=bCol[i];out.push({i,l:3,q:rgbQ((col>>16)&255,(col>>8)&255,col&255)});}
+    }
+  }
+  return out.length?out:null;
+}
+
 function stepGen(){
+  if(isBcell()){stepGenBcell();return;}
   const pool=buildPool();buildRecogField();
   for(let i=0;i<WT;i++){
     const s=cells[i].s;
@@ -1864,6 +2453,7 @@ function nextGen(){
   // Snapshot before evolving so reveal shows pre-evolution state
   if(stabCount()>0&&generation===1) snapshotCurrentStabilisation();
   pendingCells.clear();               // glow disappears on Evolve
+  bOutlines=[];                       // bcell: pick outlines disappear on Evolve
   stepGen();renderAll();updateStats();archiveState();
   if(userEra&&!guideRunning){ if(evolvesTracked++<30) track('evolve'); maybeAutoSave(); scheduleZoomOut(); }
 }
@@ -1985,7 +2575,23 @@ function ovlFrame(){
   if(pendingCells.size>0){
     const pulse=0.5+0.5*Math.sin(Date.now()/360);
     octx.fillStyle='rgba(255,236,170,'+(0.14+0.2*pulse).toFixed(3)+')';
-    for(const i of pendingCells){ if(cells[i].s>0) octx.fillRect((i%WC)*CS,Math.floor(i/WC)*CS,CS,CS); }
+    for(const i of pendingCells){ if(cells[i].s>0||isBcell()) octx.fillRect((i%WC)*CS,Math.floor(i/WC)*CS,CS,CS); }
+  }
+  if(bOutlines.length){ // bcell: every pick's lasso line stays visible until Evolve
+    octx.save();octx.lineJoin='round';octx.lineCap='round';
+    const trace=()=>{for(const o of bOutlines){octx.beginPath();
+      if(o.tap!==undefined){const x=(o.tap%WC)*CS,y=((o.tap/WC)|0)*CS,m=Math.max(2/zoom,5/zoom-CS/2);octx.rect(x-m,y-m,CS+2*m,CS+2*m);} // at least ~10 screen px wide when zoomed out
+      else{o.pts.forEach((p,k)=>k?octx.lineTo(p.x,p.y):octx.moveTo(p.x,p.y));octx.closePath();}
+      octx.stroke();}};
+    octx.setLineDash([]);octx.strokeStyle='rgba(10,8,20,.75)';octx.lineWidth=4.5/zoom;trace();   // dark backing so the line reads on any colour
+    octx.strokeStyle='rgba(255,226,140,1)';octx.lineWidth=2/zoom;octx.setLineDash([6/zoom,4/zoom]);trace();
+    for(const o of bOutlines){
+      octx.beginPath();
+      if(o.tap!==undefined){const x=(o.tap%WC)*CS,y=((o.tap/WC)|0)*CS,m=1.5/zoom;octx.rect(x-m,y-m,CS+2*m,CS+2*m);}
+      else{o.pts.forEach((p,k)=>k?octx.lineTo(p.x,p.y):octx.moveTo(p.x,p.y));octx.closePath();}
+      octx.stroke();
+    }
+    octx.restore();
   }
   requestAnimationFrame(ovlFrame);
 }
@@ -2049,6 +2655,19 @@ function drawLasso(){
       lctx.beginPath();lctx.arc(lassoPts[0].x,lassoPts[0].y,10,0,Math.PI*2);lctx.stroke();
     }
   }
+  if(tlActive&&tlAway){ // bcell touch lasso: close-target ring around the start; turns green when lifting will close
+    const near=tlNearClose();
+    lctx.setLineDash([]);
+    lctx.beginPath();lctx.arc(lassoPts[0].x,lassoPts[0].y,TG.CLOSE_R,0,Math.PI*2);
+    if(near){
+      const pulse=0.5+0.5*Math.sin(Date.now()/160);
+      lctx.fillStyle='rgba(120,230,150,'+(0.16+0.14*pulse).toFixed(3)+')';lctx.fill();
+      lctx.strokeStyle='rgba(130,240,160,1)';lctx.lineWidth=3.5;
+    }else{
+      lctx.strokeStyle='rgba(220,196,128,.6)';lctx.lineWidth=1.5;lctx.setLineDash([3,5]);
+    }
+    lctx.stroke();
+  }
   lctx.restore();
 }
 let lassoRAF=null;
@@ -2063,8 +2682,9 @@ function ptInPoly(px,py,poly){
   }return inside;
 }
 
-function applyLasso(era){
-  if(lassoPts.length<4)return;
+function applyLasso(era,tap){
+  if(lassoPts.length<4&&!tap)return;
+  if(!era&&isBcell()){return applyLassoBcell(tap);}
   const wp=lassoPts.map(p=>({x:(p.x-panX)/zoom,y:(p.y-panY)/zoom}));
   const wxs=wp.map(p=>p.x),wys=wp.map(p=>p.y);
   const minC=Math.max(0,Math.floor(Math.min(...wxs)/CS));
@@ -2114,6 +2734,8 @@ function lassoStart(vx,vy){
   lassoPts=[{x:vx,y:vy}];lassoActive=true;startAnim();
   if(tool==='era'){
     showHint('Draw to release',1800);
+  }else if(isBcell()){
+    // bcell: no hints while drawing (they can cover picks); the pick outlines show what is selected
   }else{
     const z=Math.round(zoom*100);
     if(z<120) showHint('Zoom in first — tighter selection = higher affinity score',2600);
@@ -2131,43 +2753,138 @@ function lassoMove(vx,vy){
 function lassoEnd(){
   if(!lassoActive)return;lassoActive=false;stopAnim();
   if(lassoPts.length>4){applyLasso(tool==='era');renderAll();}
+  else if(isBcell()&&tool==='lasso'&&lassoPts.length>=1&&Math.hypot(lassoPts[lassoPts.length-1].x-lassoPts[0].x,lassoPts[lassoPts.length-1].y-lassoPts[0].y)<8){bTapOrUncheck(lassoPts[0].x,lassoPts[0].y);} // bcell: a click picks one pixel, or unchecks a queued selection there
   lassoPts=[];
 }
 
 // ═══════════════════════════════════════════════════════════════════
 // INPUT
 // ═══════════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════════
+// bcell-v4-gestures (Brett, Dec 19): bcell touch model, no tool switching needed
+//   1-finger drag = pan · 2-finger pinch = zoom + pan · single tap = pick 1 pixel
+//   double-tap & hold/drag = expandable lasso; on lift it closes only if the finger is near the start
+//   (or the loop came back near the start enclosing a real area), otherwise it disappears.
+// Other themes and the Erase tool keep the original touch behaviour.
+// ═══════════════════════════════════════════════════════════════════
+const TG={TAP_MOVE:10,DBL_MS:360,DBL_DIST:44,LASSO_START:10,CLOSE_R:52,AWAY:28,MIN_PTS:10,MIN_AREA_CELLS:4};
+let tlActive=false,tlAway=false;
+function tgNew(){return !!(isBcell()&&tool!=='era');}
+function tlNearClose(){
+  if(!lassoPts.length)return false;
+  const L=lassoPts[lassoPts.length-1],S=lassoPts[0];
+  if(Math.hypot(L.x-S.x,L.y-S.y)>TG.CLOSE_R)return false;
+  if(tlAway)return true;
+  // loop that came back near its start: accept if it encloses a real area
+  let A=0;for(let k=0,j=lassoPts.length-1;k<lassoPts.length;j=k++)A+=lassoPts[j].x*lassoPts[k].y-lassoPts[k].x*lassoPts[j].y;
+  return Math.abs(A)/2>=TG.MIN_AREA_CELLS*CS*CS*zoom*zoom;
+}
+function tlFinish(){
+  if(!tlActive&&!lassoActive)return;
+  const close=tlActive&&lassoPts.length>4&&tlNearClose();
+  tlActive=false;tlAway=false;lassoActive=false;stopAnim();
+  if(close){applyLasso(false);renderAll();}
+  else if(lassoPts.length>2)showToast('Lasso not closed — lift inside the ring around the start to close it');
+  lassoPts=[];
+}
+function tlCancel(){if(tlActive||lassoActive){tlActive=false;tlAway=false;lassoActive=false;stopAnim();lassoPts=[];}}
+const tgc={mode:null,sx:0,sy:0,cx:0,cy:0,moved:false,tapT:-1e9,tapX:0,tapY:0,tapPick:null,firstPick:null,tapUnchecked:null,firstUnchecked:null,pinchD:0,pinchMid:null,pinchUsed:false};
+function tgMid(ts,rect){return{x:(ts[0].clientX+ts[1].clientX)/2-rect.left,y:(ts[0].clientY+ts[1].clientY)/2-rect.top};}
+function tgPinchStart(ts,rect){
+  tlCancel();
+  if(lassoActive){lassoActive=false;stopAnim();lassoPts=[];}
+  tgc.mode='pinch';tgc.pinchUsed=true;panning=false;panStart=null;
+  tgc.pinchD=Math.hypot(ts[0].clientX-ts[1].clientX,ts[0].clientY-ts[1].clientY);
+  tgc.pinchMid=tgMid(ts,rect);
+}
 vp.addEventListener('touchstart',e=>{
   e.preventDefault();const ts=Array.from(e.touches),rect=vpR();
-  if(ts.length===1){
-    const vx=ts[0].clientX-rect.left,vy=ts[0].clientY-rect.top;
-    if(tool==='lasso'||tool==='era')lassoStart(vx,vy);
-    else{panning=true;panStart={x:ts[0].clientX-panX,y:ts[0].clientY-panY};}
-  }else if(ts.length===2){
-    lassoActive=false;stopAnim();lassoPts=[];panning=false;
-    lastPinch=Math.hypot(ts[0].clientX-ts[1].clientX,ts[0].clientY-ts[1].clientY);
+  if(!tgNew()){
+    if(ts.length===1){
+      const vx=ts[0].clientX-rect.left,vy=ts[0].clientY-rect.top;
+      if(tool==='lasso'||tool==='era')lassoStart(vx,vy);
+      else{panning=true;panStart={x:ts[0].clientX-panX,y:ts[0].clientY-panY};}
+    }else if(ts.length===2){
+      lassoActive=false;stopAnim();lassoPts=[];panning=false;
+      tgc.pinchD=Math.hypot(ts[0].clientX-ts[1].clientX,ts[0].clientY-ts[1].clientY);
+      tgc.pinchMid=tgMid(ts,rect);
+    }
+    return;
   }
+  if(ts.length>=2){tgPinchStart(ts,rect);return;}
+  const t=ts[0],vx=t.clientX-rect.left,vy=t.clientY-rect.top,now=performance.now();
+  tgc.sx=vx;tgc.sy=vy;tgc.cx=t.clientX;tgc.cy=t.clientY;tgc.moved=false;tgc.pinchUsed=false;
+  const dbl=(now-tgc.tapT)<=TG.DBL_MS&&Math.hypot(vx-tgc.tapX,vy-tgc.tapY)<=TG.DBL_DIST;
+  if(dbl){tgc.mode='dbl';tgc.firstPick=tgc.tapPick;tgc.firstUnchecked=tgc.tapUnchecked||null;tgc.tapPick=null;tgc.tapUnchecked=null;tgc.tapT=-1e9;}
+  else tgc.mode='one';
 },{passive:false});
 vp.addEventListener('touchmove',e=>{
   e.preventDefault();const ts=Array.from(e.touches),rect=vpR();
-  if(ts.length===2){
+  if(ts.length>=2){
     const d=Math.hypot(ts[0].clientX-ts[1].clientX,ts[0].clientY-ts[1].clientY);
-    const cx=(ts[0].clientX+ts[1].clientX)/2-rect.left;
-    const cy=(ts[0].clientY+ts[1].clientY)/2-rect.top;
-    if(lastPinch>0)zoomAt(cx,cy,d/lastPinch);
-    const mx=(ts[0].clientX+ts[1].clientX)/2,my=(ts[0].clientY+ts[1].clientY)/2;
-    if(!panStart)panStart={x:mx-panX,y:my-panY};
-    panX=mx-panStart.x;panY=my-panStart.y;clamp();applyXform();lastPinch=d;
-  }else if(ts.length===1){
-    const vx=ts[0].clientX-rect.left,vy=ts[0].clientY-rect.top;
+    const m=tgMid(ts,rect);
+    // zoom around the pinch midpoint (zoomAt keeps that point fixed), then follow the midpoint's own motion
+    if(tgc.pinchD>0)zoomAt(m.x,m.y,d/tgc.pinchD);
+    if(tgc.pinchMid){panX+=m.x-tgc.pinchMid.x;panY+=m.y-tgc.pinchMid.y;clamp();applyXform();}
+    tgc.pinchD=d;tgc.pinchMid=m;return;
+  }
+  if(ts.length!==1)return;
+  const t=ts[0],vx=t.clientX-rect.left,vy=t.clientY-rect.top;
+  if(!tgNew()){
     if(tool==='lasso'||tool==='era')lassoMove(vx,vy);
-    else if(panning&&panStart){panX=ts[0].clientX-panStart.x;panY=ts[0].clientY-panStart.y;clamp();applyXform();}
+    else if(panning&&panStart){panX=t.clientX-panStart.x;panY=t.clientY-panStart.y;clamp();applyXform();}
+    return;
+  }
+  if(tgc.mode==='pinch')return; // one finger left after a pinch: ignore until all lift
+  const moved=Math.hypot(vx-tgc.sx,vy-tgc.sy);
+  if(tgc.mode==='one'){
+    if(!tgc.moved&&moved<TG.TAP_MOVE)return;
+    if(!tgc.moved){tgc.moved=true;tgc.cx=t.clientX;tgc.cy=t.clientY;return;} // pan starts from here: no jump
+    panX+=t.clientX-tgc.cx;panY+=t.clientY-tgc.cy;tgc.cx=t.clientX;tgc.cy=t.clientY;clamp();applyXform();
+  }else if(tgc.mode==='dbl'){
+    if(moved<TG.LASSO_START)return;
+    // second tap is dragging: open the lasso at the second tap point; drop the first tap's queued pick (no stray duplicate)
+    bDropPick(tgc.firstPick);tgc.firstPick=null;
+    lassoPts=[{x:tgc.sx,y:tgc.sy}];lassoActive=true;tlActive=true;tlAway=false;startAnim();
+    tgc.mode='lasso';
+    lassoPts.push({x:vx,y:vy});
+  }else if(tgc.mode==='lasso'){
+    const last=lassoPts[lassoPts.length-1];
+    if(Math.hypot(vx-last.x,vy-last.y)<2.5)return;
+    lassoPts.push({x:vx,y:vy});
+    if(!tlAway&&(moved>TG.AWAY||lassoPts.length>=TG.MIN_PTS))tlAway=true;
   }
 },{passive:false});
-vp.addEventListener('touchend',e=>{
-  if(e.touches.length===0){if(tool==='lasso'||tool==='era')lassoEnd();panning=false;panStart=null;lastPinch=0;}
-  else if(e.touches.length===1){lastPinch=0;panStart=null;}
-});
+function tgEnd(e,cancelled){
+  const left=e.touches?e.touches.length:0;
+  if(!tgNew()){
+    if(left===0){if(tool==='lasso'||tool==='era')lassoEnd();panning=false;panStart=null;lastPinch=0;tgc.pinchD=0;tgc.pinchMid=null;}
+    else if(left===1){tgc.pinchD=0;tgc.pinchMid=null;panStart=null;}
+    return;
+  }
+  if(left>0){
+    if(left===1&&tgc.mode==='pinch'){tgc.pinchD=0;tgc.pinchMid=null;}
+    return;
+  }
+  const mode=tgc.mode;tgc.mode=null;
+  if(mode==='pinch'){tgc.pinchD=0;tgc.pinchMid=null;return;}
+  if(cancelled){if(mode==='lasso')tlCancel();return;}
+  if(mode==='one'&&!tgc.moved){
+    const res=bTapOrUncheck(tgc.sx,tgc.sy);
+    tgc.tapT=performance.now();tgc.tapX=tgc.sx;tgc.tapY=tgc.sy;tgc.tapPick=res.pick;tgc.tapUnchecked=res.unchecked;
+  }else if(mode==='one'){
+    tgc.tapT=-1e9; // a pan is not a tap
+  }else if(mode==='dbl'){
+    // bcell-v5-retap-uncheck: double-tap without dragging on the pixel just picked = re-tap = uncheck it.
+    // (If the first tap itself unchecked something, the second tap adds nothing.)
+    if(tgc.firstPick&&tgc.firstPick.pending){bDropPick(tgc.firstPick);renderAll();showToast('Selection removed');}
+    tgc.firstPick=null;tgc.firstUnchecked=null;
+  }else if(mode==='lasso'){
+    tlFinish();
+  }
+}
+vp.addEventListener('touchend',e=>tgEnd(e,false));
+vp.addEventListener('touchcancel',e=>tgEnd(e,true));
 let md=false,mp=false,spaceHeld=false;
 // Spacebar-hold pan (Figma/Photoshop convention) — works with any tool
 window.addEventListener('keydown',e=>{
@@ -3643,6 +4360,7 @@ function track(e){
 // The visitor's contribution: their held cells (levels 1-3) plus the engine's own halo
 // around them (unheld cells within 6 cells, level 0). Everything else is random anyway.
 function buildContribution(){
+  if(isBcell())return buildContributionBcell();
   const out=[],seen=new Set(),held=[];
   for(const i of userOwnedCells){const s=cells[i].s;if(s>0){const[r,g,b]=h2r(cells[i].c);out.push({i,l:Math.min(3,s),q:rgbQ(r,g,b)});seen.add(i);held.push(i);}}
   if(!out.length)return null;
@@ -3676,10 +4394,11 @@ async function startFromLive(theme){
     const r=await fetch(API+'/display-live?theme='+encodeURIComponent(theme),{signal:ctl.signal});
     clearTimeout(t);if(!r.ok)return false;
     const d=await r.json();
-    if(d&&d.format==='gw1'&&d.wall){
+    if(d&&(d.format==='gw1'||d.format==='gw2')&&d.wall){
       const W=WALL||await wallReady;const w=W&&W.decodeWall(d.wall);if(!w)return false;
-      seedCanvas();
-      for(const[i,c] of w.cells){cells[i].c=qHex(c.q);cells[i].s=W.holdToLevel(c.h);}
+      seedCanvas();bReset();
+      const bc=w.v===2&&W.holdToLevelBcell;
+      for(const[i,c] of w.cells){cells[i].c=qHex(c.q);cells[i].s=bc?W.holdToLevelBcell(c.h):W.holdToLevel(c.h);if(bc){bHold[i]=BC.STABLE_HOLD;bWallH[i]=c.h;}}
       generation=Math.max(1,d.generation||1);return true;
     }
     if(d&&d.cellData&&decodeFromServer(d.cellData)){generation=Math.max(1,d.generation||1);return true;}
@@ -3688,7 +4407,7 @@ async function startFromLive(theme){
 }
 async function applyPatch(str){
   const W=WALL||await wallReady;const p=W&&W.decodeContrib(str);if(!p)return false;
-  for(const c of p.cells){cells[c.i].c=qHex(c.q);if(c.l>0)cells[c.i].s=Math.max(cells[c.i].s,c.l);}
+  for(const c of p.cells){cells[c.i].c=qHex(c.q);if(c.l>0)cells[c.i].s=Math.max(cells[c.i].s,c.l);}bColSynced=false;
   return true;
 }
 function showFirstLine(){if(lsGet('germinal_firstline_done'))return;const el=document.getElementById('firstLine');if(el)el.classList.add('show');}
@@ -3749,6 +4468,16 @@ async function runGuide(){
 // BOOT
 // ═══════════════════════════════════════════════════════════════════
 fit();resizeLasso();
+// bcell-v4-gestures: hint text matches the touch gestures
+// bcell-v5-retap-uncheck
+// bcell-v6-shm-reentry
+if(isBcell()){
+  const jh=document.getElementById('joinHint');if(jh)jh.textContent='Drag to pan · pinch to zoom · tap a pixel · double-tap & hold to lasso · then Evolve';
+  const fl=document.querySelector('#firstLine .fl-main');if(fl)fl.innerHTML='Tap a pixel you like, or double-tap &amp; hold to lasso a patch, then press <b>Evolve</b>. Drag to pan, pinch to zoom.';
+  const ob=document.querySelectorAll('.ob-step-t');
+  if(ob[3])ob[3].innerHTML='Pinch to <em>zoom</em>; drag with one finger to <em>move around</em> the canvas';
+  if(ob[4])ob[4].innerHTML='<em>Tap</em> a pixel, or <em>double-tap &amp; hold</em> and drag to lasso a patch — lift inside the ring at the start to close it';
+}
 initCells();renderAll();renderOvl();updateStats();updateProp();archiveState();
 attachSimButtons();
 
