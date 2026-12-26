@@ -42,7 +42,7 @@ export async function onRequestPost(context){
   const decoded = decodeContrib(body.patch);
   if(!decoded) return json({ error: 'invalid patch' }, 400);
   // B-cell rules (theme 'bcell', wall 'gw2.'): only matured, coloured cells are accepted.
-  const bcell = theme === 'bcell';
+  const bcell = theme === 'bcell' || theme.startsWith('v39-');
   const contrib = bcell ? matureOnly(decoded) : decoded;
   if(contrib.held < 1) return json({ error: 'nothing selected' }, 400);
   let parentId = null;

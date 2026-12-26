@@ -86,6 +86,25 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--txt);
   color:var(--gold);font-family:'Cormorant Garamond',serif;font-style:italic;
   font-size:18px;outline:none;padding:0 5px;min-width:0;}
 #themeIn::placeholder{color:#252530;}
+#themeIn.v39-hidden{display:none;}
+#v39Themes{display:flex;align-items:center;gap:5px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding:1px 0;}
+#v39Themes::-webkit-scrollbar{display:none;}
+.v39-pill{flex:0 0 auto;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.10);color:#9a9284;
+  font-family:"Courier Prime",monospace;font-size:10px;letter-spacing:.08em;text-transform:uppercase;
+  padding:5px 10px;border-radius:999px;cursor:pointer;transition:all .18s ease;white-space:nowrap;}
+.v39-pill:hover{border-color:rgba(200,169,110,0.45);color:#e8e0d0;}
+.v39-pill.on{background:rgba(200,169,110,0.16);border-color:#c8a96e;color:#f4ecda;}
+#v39GalleryBtn{flex:0 0 auto;background:transparent;border:1px solid rgba(255,255,255,0.12);color:#9a9284;
+  font-family:"Courier Prime",monospace;font-size:11px;padding:4px 8px;border-radius:6px;cursor:pointer;transition:all .18s;}
+#v39GalleryBtn:hover{border-color:#c8a96e;color:#f4ecda;}
+#v39ExitGallery{position:fixed;top:14px;right:14px;z-index:80;display:none;
+  background:rgba(6,6,15,0.58);backdrop-filter:blur(8px);border:1px solid rgba(200,169,110,0.28);
+  color:#d8d0c0;font-family:"Courier Prime",monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;
+  padding:7px 12px;border-radius:999px;cursor:pointer;opacity:0.45;transition:opacity .2s;}
+#v39ExitGallery:hover{opacity:1;}
+body.gallery-mode #top,body.gallery-mode #tstrip,body.gallery-mode #bar,body.gallery-mode #joinHint,body.gallery-mode #firstLine{display:none !important;}
+body.gallery-mode #v39ExitGallery{display:block;}
+#cvs{image-rendering:pixelated;image-rendering:crisp-edges;}
 #zlbl{font-family:'Courier Prime',monospace;font-size:10px;color:var(--dim);
   letter-spacing:.1em;text-transform:uppercase;flex-shrink:0;min-width:34px;text-align:right;}
 #evoBtn{height:30px;padding:0 14px;background:rgba(200,169,110,0.09);
@@ -721,10 +740,18 @@ body.kiosk .hs .v{font-size:20px;}
 
   <div id="tstrip">
     <label>Theme</label>
-    <input id="themeIn" value="love" maxlength="40" placeholder="theme…" autocomplete="off" autocorrect="off" spellcheck="false"/>
+    <div id="v39Themes" role="tablist" aria-label="Living canvas themes">
+      <button type="button" class="v39-pill" data-v39="coastal" onclick="selectV39Theme('coastal')">Coastal</button>
+      <button type="button" class="v39-pill" data-v39="love" onclick="selectV39Theme('love')">Love</button>
+      <button type="button" class="v39-pill" data-v39="seasons" onclick="selectV39Theme('seasons')">Four Seasons</button>
+      <button type="button" class="v39-pill" data-v39="anything" onclick="selectV39Theme('anything')">Anything Goes</button>
+    </div>
+    <input id="themeIn" class="v39-hidden" value="v39-coastal" maxlength="40" placeholder="theme…" autocomplete="off" autocorrect="off" spellcheck="false"/>
     <span id="zlbl">fit</span>
+    <button type="button" id="v39GalleryBtn" title="Gallery full view" onclick="toggleGalleryMode()">⛶</button>
     <button id="evoBtn" onclick="nextGen()">▶ Evolve</button>
   </div>
+  <button type="button" id="v39ExitGallery" onclick="toggleGalleryMode()">Exit gallery</button>
 
   <div id="vp">
     <div id="world">
@@ -1179,7 +1206,15 @@ function normTheme(raw){
     .replace(/[^a-z0-9 \-]+/g,' ').replace(/\s+/g,' ').trim().slice(0,40).trim();
   return t||'love';
 }
-if(QS.get('theme')){const ti=document.getElementById('themeIn');if(ti)ti.value=normTheme(QS.get('theme'));}
+const V39_ALIAS={coastal:'v39-coastal',love:'v39-love',seasons:'v39-seasons','four seasons':'v39-seasons',anything:'v39-anything','anything goes':'v39-anything'};
+(function initThemeFromUrl(){
+  const ti=document.getElementById('themeIn');
+  if(!ti)return;
+  const raw=QS.get('theme');
+  if(!raw){ti.value='v39-coastal';return;}
+  const nt=normTheme(raw);
+  ti.value=V39_ALIAS[nt]||nt;
+})();
 // Genesis runs scripted generations before the visitor arrives. Those must
 // not score for the visitor, and must stop mutating once they take over.
 let genesisAborted=false, genesisGenerations=0, userEra=false;
@@ -1359,7 +1394,10 @@ function initCells(){
 }
 
 // ── Stats ──
-function stabCount(){return cells.reduce((n,c)=>n+(c.s>0?1:0),0);}
+function stabCount(){
+  if(isV39()&&v39Eng){let n=0;const st=v39Eng.bState;for(let i=0;i<WT;i++)if(st[i]>=2)n++;return n;}
+  return cells.reduce((n,c)=>n+(c.s>0?1:0),0);
+}
 function stabPct(){return stabCount()/WT;}
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1955,7 +1993,20 @@ function bShmEndOfGen(){
     if(bMem[i]>0&&bEvolveCount-bMemTend[i]>BC.WANE_EVERY){bMem[i]*=(1-BC.STABLE_RAND/3.5);
       if(bMem[i]<SH.MEM_KEEP){bMem[i]=0;bWallH[i]=Math.min(bWallH[i],60);}}}}
 const BB={SMALL_MAX:40,D_MIN:2,D_MAX:26,P:0.35,K:0.28,WIDTH:1.5,CHAIN_MIN:3,CHAIN_MAX:28,CHAIN_COS:0.94,CHAIN_W:1.12,CHAIN_SIM:55};
-function isBcell(){const el=document.getElementById('themeIn');return !!el&&normTheme(el.value)==='bcell';}
+function isV39(){const el=document.getElementById('themeIn');return !!el&&normTheme(el.value).startsWith('v39-');}
+function isBcell(){const el=document.getElementById('themeIn');if(!el)return false;const v=normTheme(el.value);return v==='bcell'||v.startsWith('v39-');}
+let V39_MOD=null, v39Eng=null, v39ImgData=null, v39Switching=false;
+const v39Ready=import('/lib/v39-engine.js').then(m=>(V39_MOD=m)).catch(e=>{console.warn('v39 module',e&&e.message);return null;});
+function currentV39Id(){const el=document.getElementById('themeIn');return (el?normTheme(el.value):'v39-coastal').replace(/^v39-/,'')||'coastal';}
+function syncV39Pills(){
+  const active=isV39()?currentV39Id():null;
+  document.querySelectorAll('#v39Themes .v39-pill').forEach(b=>b.classList.toggle('on',b.dataset.v39===active));
+}
+window.toggleGalleryMode=function(){
+  document.body.classList.toggle('gallery-mode');
+  setTimeout(()=>{fit();resizeLasso();},50);
+};
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('gallery-mode'))window.toggleGalleryMode();});
 function bReset(){
   bInfl.fill(0);bSmall.fill(0);bHold.fill(0);bSrc.fill(0);
   bFil.fill(0);bWallH.fill(0);bNiche.fill(0);bSpine.fill(0);bRefrac.fill(0);bFromNiche.fill(0);
@@ -2124,7 +2175,25 @@ function bApoptosisAndTension(){
     else{bSetCol(i,f[2],f[3],f[4]);cells[i].s=2;bHold[i]=Math.max(bHold[i],BC.STABLE_HOLD);if(kind===1)bFil[i]=0;bWallH[i]=Math.max(bWallH[i],45);}
   }
 }
-function stepGenBcell(){
+function stepGenBcell(opts){
+  if(isV39()&&v39Eng){
+    const commitHuman=!(opts&&opts.keepHumanPending);
+    if(commitHuman){
+      for(const p of bPicks){
+        if(!p.pending)continue;
+        p.pending=false;
+        const arr=p.all&&p.all.length?p.all:[];
+        if(arr.length){
+          v39Eng.applyHumanIndices(arr);
+          for(const idx of arr){userOwnedCells.add(idx);bInfl[idx]=1;bSmall[idx]=arr.length<=16?1:0;cells[idx].s=Math.max(cells[idx].s,2);}
+        }
+      }
+      bPicks=bPicks.filter(p=>p.pending);
+    }
+    v39Eng.stepEvolve({runPods:true});
+    generation++;
+    return;
+  }
   bEvolveCount++;
   if(!bColSynced)bSyncCol();
   bCommitPending();                 // queued picks act only now, on Evolve
@@ -2380,6 +2449,22 @@ function bCommitPick(all){
 }
 // Wall: only stable, matured cells around this visitor's SMALL picks (or filaments/bridges). Big lassos (>40) never leak to the wall.
 function buildContributionBcell(){
+  if(isV39()&&v39Eng){
+    const out=[];
+    for(const i of userOwnedCells){
+      if(v39Eng.bState[i]<2)continue;
+      const col=v39Eng.bCol[i];
+      out.push({i,l:bSmall[i]?3:2,q:rgbQ((col>>16)&255,(col>>8)&255,col&255)});
+    }
+    if(!out.length){
+      for(let i=0;i<WT&&out.length<12000;i++){
+        if(!bInfl[i]||v39Eng.bState[i]<2)continue;
+        const col=v39Eng.bCol[i];
+        out.push({i,l:2,q:rgbQ((col>>16)&255,(col>>8)&255,col&255)});
+      }
+    }
+    return out.length?out:null;
+  }
   bSyncCol();
   const out=[];
   for(let i=0;i<WT;i++){
@@ -2509,7 +2594,14 @@ window.toggleAuto=()=>{
   document.getElementById('autoI').textContent=autoOn?'⏸':'▶▶';
   document.getElementById('autoL').textContent=autoOn?'Pause':'Auto';
   document.getElementById('t-auto').classList.toggle('on',autoOn);
-  if(autoOn)autoT=setInterval(()=>{stepGen();renderAll();updateStats();if(generation%5===0)archiveState();},2200);
+  if(autoOn)autoT=setInterval(()=>{
+    if(isV39()&&v39Eng){
+      stepGenBcell({keepHumanPending:true});
+      renderAll();updateStats();
+    }else{
+      stepGen();renderAll();updateStats();if(generation%5===0)archiveState();
+    }
+  },2000);
   else clearInterval(autoT);
 };
 
@@ -2554,6 +2646,26 @@ function drawClock(advance){
 // RENDER
 // ═══════════════════════════════════════════════════════════════════
 function renderAll(){
+  if(isV39()&&v39Eng){
+    if(!v39ImgData)v39ImgData=ctx.createImageData(WW,WH);
+    const d=v39ImgData.data, bCol=v39Eng.bCol;
+    const rowStride=WW*4;
+    for(let r=0;r<WR;r++){
+      const rOff=r*WC, y0=r*CS*rowStride;
+      for(let c=0;c<WC;c++){
+        const col=bCol[rOff+c];
+        const R=(col>>16)&255,G=(col>>8)&255,B=col&255;
+        const p0=y0+c*CS*4;
+        d[p0]=R;d[p0+1]=G;d[p0+2]=B;d[p0+3]=255;
+        d[p0+4]=R;d[p0+5]=G;d[p0+6]=B;d[p0+7]=255;
+        const p1=p0+rowStride;
+        d[p1]=R;d[p1+1]=G;d[p1+2]=B;d[p1+3]=255;
+        d[p1+4]=R;d[p1+5]=G;d[p1+6]=B;d[p1+7]=255;
+      }
+    }
+    ctx.putImageData(v39ImgData,0,0);
+    return;
+  }
   const img=ctx.createImageData(WW,WH);const d=img.data;
   for(let i=0;i<WT;i++){
     const[r,g,b]=h2r(cells[i].c);
@@ -4396,6 +4508,16 @@ async function startFromLive(theme){
     const d=await r.json();
     if(d&&(d.format==='gw1'||d.format==='gw2')&&d.wall){
       const W=WALL||await wallReady;const w=W&&W.decodeWall(d.wall);if(!w)return false;
+      if(isV39()){
+        const M=V39_MOD||await v39Ready;
+        if(M){
+          v39Eng=M.createV39Engine({theme:currentV39Id(),WC,WR});
+          v39Eng.loadFromWallMap(w.cells,W.holdToLevelBcell);
+          bReset();pendingCells.clear();bOutlines=[];
+          generation=Math.max(1,d.generation||1);
+          return true;
+        }
+      }
       seedCanvas();bReset();
       const bc=w.v===2&&W.holdToLevelBcell;
       for(const[i,c] of w.cells){cells[i].c=qHex(c.q);cells[i].s=bc?W.holdToLevelBcell(c.h):W.holdToLevel(c.h);if(bc){bHold[i]=BC.STABLE_HOLD;bWallH[i]=c.h;}}
@@ -4471,6 +4593,8 @@ fit();resizeLasso();
 // bcell-v4-gestures: hint text matches the touch gestures
 // bcell-v5-retap-uncheck
 // bcell-v6-shm-reentry
+// germinal-v39-live-preview
+syncV39Pills();
 if(isBcell()){
   const jh=document.getElementById('joinHint');if(jh)jh.textContent='Drag to pan · pinch to zoom · tap a pixel · double-tap & hold to lasso · then Evolve';
   const fl=document.querySelector('#firstLine .fl-main');if(fl)fl.innerHTML='Tap a pixel you like, or double-tap &amp; hold to lasso a patch, then press <b>Evolve</b>. Drag to pan, pinch to zoom.';
@@ -4535,7 +4659,47 @@ checkShareUrl().then(isShare => {
 
 // Returning visitors and kiosks skip genesis + onboarding and go straight to
 // the canvas, starting from the shared live canvas when available.
+async function bootV39Theme(themeShort){
+  if(v39Switching)return;
+  v39Switching=true;
+  try{
+    const M=V39_MOD||await v39Ready;
+    if(!M)return;
+    const tid=M.normalizeV39Theme(themeShort);
+    const ti=document.getElementById('themeIn');
+    if(ti)ti.value='v39-'+tid;
+    syncV39Pills();
+    try{
+      const u=new URL(location.href);
+      u.searchParams.set('theme',tid);
+      history.replaceState(null,'',u.toString());
+    }catch(e){}
+    document.getElementById('simPanel').classList.add('done');
+    document.getElementById('onboard').classList.add('done');
+    bReset();pendingCells.clear();bOutlines=[];userOwnedCells=new Set();joinLassoed=false;
+    const loaded=await startFromLive('v39-'+tid);
+    if(!loaded){
+      v39Eng=M.createV39Engine({theme:tid,WC,WR});
+      // Fast chunked warm-up so canvas opens lush and gallery-ready without blocking UI
+      v39Eng.warmUp(8);
+      renderAll();updateStats();
+      for(let s=0;s<18;s++){
+        v39Eng.stepEvolve({runPods:true});
+        if(s%4===3){renderAll();await new Promise(r=>setTimeout(r,0));}
+      }
+      generation=v39Eng.evolveCount;
+    }
+    renderAll();updateStats();beginUserEra();
+    if(!autoOn)window.toggleAuto();
+    showToast(M.V39_THEMES[tid].label+' · living canvas');
+  }finally{
+    v39Switching=false;
+  }
+}
+window.selectV39Theme=function(themeShort){ bootV39Theme(themeShort); };
+
 async function quickStart(){
+  if(isV39()){ await bootV39Theme(currentV39Id()); return; }
   document.getElementById('simPanel').classList.add('done');
   document.getElementById('onboard').classList.add('done');
   const loaded=await startFromLive(normTheme(document.getElementById('themeIn').value));
