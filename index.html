@@ -104,6 +104,13 @@ footer a:hover{color:var(--gold);}
   .steps-grid{grid-template-columns:1fr;}
   .btn-enter{width:100%;max-width:320px;}
 }
+.turn-hint{display:none;align-items:center;justify-content:center;gap:10px;
+  margin-top:6px;font-family:"Courier Prime",monospace;font-size:11px;letter-spacing:.06em;
+  color:#b7ad9c;line-height:1.45;text-align:left;}
+.turn-hint svg{flex:0 0 auto;width:22px;height:22px;color:#c8a96e;}
+@media (max-width:768px) and (orientation:portrait) and (pointer:coarse){
+  .turn-hint{display:flex;}
+}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto;}
   .btn-enter{transition:none;}
@@ -132,6 +139,7 @@ footer a:hover{color:var(--gold);}
     <div class="cta-row">
       <a href="app.html?theme=coastal" class="btn-enter js-join" data-copy="primaryCta">Choose what stays</a>
       <p class="microline" data-copy="microline">No app. No sign-up. One small choice.</p>
+      <p class="turn-hint"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M10.2 18.6h3.6"/><path d="M18.6 8.2a6.2 6.2 0 0 1 1.2 5.4"/><path d="M20.6 12.2l-1.1 2.1-2.1-.7"/></svg><span>Best viewed sideways — turn your phone horizontal for full screen</span></p>
       <a href="/live" class="btn-watch"><span class="tri"></span><span data-copy="secondaryCta">Watch it grow</span></a>
     </div>
   </div>

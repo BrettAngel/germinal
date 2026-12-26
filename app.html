@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#06060f">
 <title>Germinal</title>
@@ -106,6 +106,38 @@ body.gallery-mode #top,body.gallery-mode #tstrip,body.gallery-mode #bar,body.gal
 body.gallery-mode #v39ExitGallery{display:block;}
 #cvs{image-rendering:pixelated;image-rendering:crisp-edges;}
 body.v39-live #evoBtn,body.v39-live #t-evo{display:none !important;}
+/* Mobile landscape: immersive full-bleed canvas. Chrome returns only if the corner toggle is opened. */
+#v39LandscapeMenu{display:none;position:fixed;z-index:90;
+  top:max(8px, env(safe-area-inset-top, 0px));
+  right:max(8px, env(safe-area-inset-right, 0px));
+  width:34px;height:34px;align-items:center;justify-content:center;
+  border-radius:999px;border:1px solid rgba(200,169,110,0.28);
+  background:rgba(6,6,15,0.42);color:#e8dcc4;
+  font-family:"Courier Prime",monospace;font-size:16px;line-height:1;
+  opacity:0.38;cursor:pointer;padding:0;}
+#v39LandscapeMenu:hover,#v39LandscapeMenu:focus-visible{opacity:0.9;}
+@media (orientation: landscape) and (pointer: coarse) and (max-height: 520px){
+  body.v39-landscape-full #app{
+    position:fixed;inset:0;width:100vw;height:100dvh;
+    padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);
+  }
+  body.v39-landscape-full #v39LandscapeMenu{display:flex;}
+  body.v39-landscape-full:not(.v39-chrome-open) #hdr,
+  body.v39-landscape-full:not(.v39-chrome-open) #tstrip,
+  body.v39-landscape-full:not(.v39-chrome-open) #bar,
+  body.v39-landscape-full:not(.v39-chrome-open) #joinHint,
+  body.v39-landscape-full:not(.v39-chrome-open) #firstLine,
+  body.v39-landscape-full:not(.v39-chrome-open) #v39ExitGallery,
+  body.v39-landscape-full:not(.v39-chrome-open) #affinHud{
+    display:none !important;
+  }
+  body.v39-landscape-full.v39-chrome-open #hdr,
+  body.v39-landscape-full.v39-chrome-open #tstrip,
+  body.v39-landscape-full.v39-chrome-open #bar{
+    position:relative;z-index:70;
+  }
+  body.v39-landscape-full #v39LandscapeMenu[aria-pressed="true"]{opacity:0.92;border-color:#c8a96e;}
+}
 #zlbl{font-family:'Courier Prime',monospace;font-size:10px;color:var(--dim);
   letter-spacing:.1em;text-transform:uppercase;flex-shrink:0;min-width:34px;text-align:right;}
 #evoBtn{height:30px;padding:0 14px;background:rgba(200,169,110,0.09);
@@ -753,6 +785,7 @@ body.kiosk .hs .v{font-size:20px;}
     <button id="evoBtn" onclick="nextGen()">▶ Evolve</button>
   </div>
   <button type="button" id="v39ExitGallery" onclick="toggleGalleryMode()">Exit gallery</button>
+  <button type="button" id="v39LandscapeMenu" aria-label="Show controls" aria-pressed="false" onclick="toggleLandscapeChrome()">⋯</button>
 
   <div id="vp">
     <div id="world">
@@ -1244,7 +1277,8 @@ function clamp(){
 }
 function fit(){
   const vw=vp.clientWidth,vh=vp.clientHeight;
-  zoom=Math.min(vw/WW,vh/WH)*0.98;
+  const immersive=document.body.classList.contains('v39-landscape-full')&&!document.body.classList.contains('v39-chrome-open');
+  zoom=Math.min(vw/WW,vh/WH)*(immersive?1:0.98);
   panX=(vw-WW*zoom)/2;panY=(vh-WH*zoom)/2;applyXform();
 }
 function zoomAt(cx,cy,f){
@@ -2010,6 +2044,30 @@ window.toggleGalleryMode=function(){
   setTimeout(()=>{fit();resizeLasso();},50);
 };
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('gallery-mode'))window.toggleGalleryMode();});
+const v39LandscapeMQ=window.matchMedia('(orientation: landscape) and (pointer: coarse) and (max-height: 520px)');
+function syncLandscapeImmersive(){
+  const on=!!v39LandscapeMQ.matches;
+  document.body.classList.toggle('v39-landscape-full', on);
+  if(!on){
+    document.body.classList.remove('v39-chrome-open');
+    const b=document.getElementById('v39LandscapeMenu');
+    if(b){b.setAttribute('aria-pressed','false');b.setAttribute('aria-label','Show controls');}
+  }
+  fit();
+  if(typeof resizeLasso==='function')resizeLasso();
+}
+window.toggleLandscapeChrome=function(){
+  if(!document.body.classList.contains('v39-landscape-full'))return;
+  const open=document.body.classList.toggle('v39-chrome-open');
+  const b=document.getElementById('v39LandscapeMenu');
+  if(b){b.setAttribute('aria-pressed', open?'true':'false');b.setAttribute('aria-label', open?'Hide controls':'Show controls');}
+  setTimeout(()=>{fit();if(typeof resizeLasso==='function')resizeLasso();},40);
+};
+if(v39LandscapeMQ.addEventListener)v39LandscapeMQ.addEventListener('change', syncLandscapeImmersive);
+else if(v39LandscapeMQ.addListener)v39LandscapeMQ.addListener(syncLandscapeImmersive);
+window.addEventListener('orientationchange',()=>{setTimeout(syncLandscapeImmersive,80);setTimeout(syncLandscapeImmersive,280);});
+window.addEventListener('resize',()=>{clearTimeout(window._v39Land);window._v39Land=setTimeout(syncLandscapeImmersive,120);});
+syncLandscapeImmersive();
 function bReset(){
   bInfl.fill(0);bSmall.fill(0);bHold.fill(0);bSrc.fill(0);
   bFil.fill(0);bWallH.fill(0);bNiche.fill(0);bSpine.fill(0);bRefrac.fill(0);bFromNiche.fill(0);
