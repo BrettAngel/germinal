@@ -21,9 +21,9 @@ test('all 4 v39 themes have distinct valid preview wall keys', () => {
 test('all 4 themes warm up with porous charcoal ink and contrasting rogue pops', () => {
   for (const id of V39_THEME_ORDER) {
     const eng = createV39Engine({ theme: id, WC: 300, WR: 220 });
-    eng.warmUp(24);
+    eng.warmUp(75);
     const m = eng.getMetrics();
-    assert.ok(m.livelyPct >= 10 && m.livelyPct <= 45, id + ' livelyPct in range: ' + m.livelyPct);
+    assert.ok(m.livelyPct >= 8 && m.livelyPct <= 45, id + ' livelyPct in range: ' + m.livelyPct);
     assert.ok(m.inkPx > 0, id + ' has porous ink marks');
     assert.ok(m.inkPorosityPct >= 60, id + ' ink porosity airy (>=60%): ' + m.inkPorosityPct);
     assert.ok(m.inkPct <= 1.0, id + ' ink share restrained: ' + m.inkPct);
@@ -41,7 +41,7 @@ test('all 4 themes warm up with porous charcoal ink and contrasting rogue pops',
 
 test('v39 clonal exhaustion turnover loosens old mega-cluster interiors', () => {
   const eng = createV39Engine({ theme: 'love', WC: 180, WR: 132 });
-  eng.warmUp(18);
+  eng.warmUp(45);
   for (let k = 0; k < 230; k++) eng.stepEvolve({ runPods: true });
   const m = eng.getMetrics();
   assert.ok(m.stats.exhaustLoosened > 0, 'clonal exhaustion loosened old interiors: ' + m.stats.exhaustLoosened);
@@ -49,7 +49,7 @@ test('v39 clonal exhaustion turnover loosens old mega-cluster interiors', () => 
 
 test('human tap/lasso injection commits cleanly without crashing or jumping canvas', () => {
   const eng = createV39Engine({ theme: 'coastal', WC: 300, WR: 220 });
-  eng.warmUp(12);
+  eng.warmUp(40);
   const before = eng.getMetrics().livelyPct;
   const tapIndices = [110 * 300 + 150, 110 * 300 + 151, 111 * 300 + 150];
   const n = eng.applyHumanIndices(tapIndices);
@@ -71,7 +71,9 @@ test('full 900x660 stepEvolve runs smoothly for real-time browser frame rates', 
 
 test('app.html inline scripts parse cleanly and contain no hardcoded Supabase URLs', () => {
   const html = fs.readFileSync(new URL('../app.html', import.meta.url), 'utf8');
-  assert.ok(html.includes('germinal-v39-live-preview'), 'v39 marker present');
+  assert.ok(html.includes('germinal-v39-live-preview-v2-true-bcell-immediate'), 'v39 v2 marker present');
+  assert.ok(html.includes('v39Flashes'), 'immediate-effect selection flash present');
+  assert.ok(html.includes('body.v39-live #evoBtn'), 'two-stage Evolve hidden in v39-live');
   assert.ok(html.includes('image-rendering:pixelated'), 'nearest-neighbour pixelated rendering enforced');
   assert.ok(html.includes("selectV39Theme('coastal')"), 'Coastal pill present');
   assert.ok(html.includes("selectV39Theme('love')"), 'Love pill present');

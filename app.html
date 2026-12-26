@@ -105,6 +105,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--txt);
 body.gallery-mode #top,body.gallery-mode #tstrip,body.gallery-mode #bar,body.gallery-mode #joinHint,body.gallery-mode #firstLine{display:none !important;}
 body.gallery-mode #v39ExitGallery{display:block;}
 #cvs{image-rendering:pixelated;image-rendering:crisp-edges;}
+body.v39-live #evoBtn,body.v39-live #t-evo{display:none !important;}
 #zlbl{font-family:'Courier Prime',monospace;font-size:10px;color:var(--dim);
   letter-spacing:.1em;text-transform:uppercase;flex-shrink:0;min-width:34px;text-align:right;}
 #evoBtn{height:30px;padding:0 14px;background:rgba(200,169,110,0.09);
@@ -1996,10 +1997,12 @@ const BB={SMALL_MAX:40,D_MIN:2,D_MAX:26,P:0.35,K:0.28,WIDTH:1.5,CHAIN_MIN:3,CHAI
 function isV39(){const el=document.getElementById('themeIn');return !!el&&normTheme(el.value).startsWith('v39-');}
 function isBcell(){const el=document.getElementById('themeIn');if(!el)return false;const v=normTheme(el.value);return v==='bcell'||v.startsWith('v39-');}
 let V39_MOD=null, v39Eng=null, v39ImgData=null, v39Switching=false;
+const v39Flashes=[];
 const v39Ready=import('/lib/v39-engine.js').then(m=>(V39_MOD=m)).catch(e=>{console.warn('v39 module',e&&e.message);return null;});
 function currentV39Id(){const el=document.getElementById('themeIn');return (el?normTheme(el.value):'v39-coastal').replace(/^v39-/,'')||'coastal';}
 function syncV39Pills(){
   const active=isV39()?currentV39Id():null;
+  document.body.classList.toggle('v39-live',!!active);
   document.querySelectorAll('#v39Themes .v39-pill').forEach(b=>b.classList.toggle('on',b.dataset.v39===active));
 }
 window.toggleGalleryMode=function(){
@@ -2295,6 +2298,19 @@ function applyLassoBcell(tap){
     for(let r=minR;r<=maxR;r++)for(let c=minC;c<=maxC;c++)if(ptInPoly(c*CS+CS/2,r*CS+CS/2,wp))all.push(r*WC+c);
   }
   const n=all.length;if(!n)return null;
+  if(isV39()&&v39Eng){
+    v39Eng.applyHumanIndices(all);
+    for(const idx of all){userOwnedCells.add(idx);bInfl[idx]=1;bSmall[idx]=n<=40?1:0;cells[idx].s=Math.max(cells[idx].s,2);}
+    const flashOvl=tap?{tap:all[0]}:{pts:lassoPts.map(p=>({x:(p.x-panX)/zoom,y:(p.y-panY)/zoom}))};
+    v39Flashes.push({o:flashOvl,t0:performance.now(),dur:1400});
+    renderOvl();
+    if(!autoOn){v39Eng.stepEvolve({runPods:true});generation++;renderAll();}
+    updateStats();
+    joinLassoed=true;hideJoinHint();if(!guideRunning&&!trackedLasso){trackedLasso=true;track('lasso');}
+    if(userEra&&!guideRunning){maybeAutoSave();}
+    showToast(n===1?'Pixel seeded into live canvas':n+' cells seeded into live canvas');
+    return {pending:false,all,tap:!!tap,immediate:true};
+  }
   const pick={pending:true,all,tap:!!tap,hold:0};
   bPicks.push(pick);
   const outline=tap?{tap:all[0]}:{pts:lassoPts.map(p=>({x:(p.x-panX)/zoom,y:(p.y-panY)/zoom}))};
@@ -2688,6 +2704,25 @@ function ovlFrame(){
     const pulse=0.5+0.5*Math.sin(Date.now()/360);
     octx.fillStyle='rgba(255,236,170,'+(0.14+0.2*pulse).toFixed(3)+')';
     for(const i of pendingCells){ if(cells[i].s>0||isBcell()) octx.fillRect((i%WC)*CS,Math.floor(i/WC)*CS,CS,CS); }
+  }
+  if(v39Flashes.length){
+    const now=performance.now();
+    for(let k=v39Flashes.length-1;k>=0;k--){
+      const f=v39Flashes[k], p=(now-f.t0)/f.dur;
+      if(p>=1){v39Flashes.splice(k,1);continue;}
+      const a=Math.pow(1-p,1.4)*0.88;
+      octx.save();octx.lineJoin='round';octx.lineCap='round';
+      octx.beginPath();
+      if(f.o.tap!==undefined){
+        const x=(f.o.tap%WC)*CS,y=((f.o.tap/WC)|0)*CS,m=Math.max(2/zoom,5/zoom-CS/2)+p*3/zoom;
+        octx.rect(x-m,y-m,CS+2*m,CS+2*m);
+      }else if(f.o.pts){
+        f.o.pts.forEach((pt,idx)=>idx?octx.lineTo(pt.x,pt.y):octx.moveTo(pt.x,pt.y));octx.closePath();
+      }
+      octx.strokeStyle='rgba(0,0,0,'+(a*0.55).toFixed(3)+')';octx.lineWidth=3/zoom;octx.stroke();
+      octx.strokeStyle='rgba(255,242,190,'+a.toFixed(3)+')';octx.lineWidth=1.4/zoom;octx.stroke();
+      octx.restore();
+    }
   }
   if(bOutlines.length){ // bcell: every pick's lasso line stays visible until Evolve
     octx.save();octx.lineJoin='round';octx.lineCap='round';
@@ -4593,11 +4628,11 @@ fit();resizeLasso();
 // bcell-v4-gestures: hint text matches the touch gestures
 // bcell-v5-retap-uncheck
 // bcell-v6-shm-reentry
-// germinal-v39-live-preview
+// germinal-v39-live-preview-v2-true-bcell-immediate
 syncV39Pills();
 if(isBcell()){
-  const jh=document.getElementById('joinHint');if(jh)jh.textContent='Drag to pan · pinch to zoom · tap a pixel · double-tap & hold to lasso · then Evolve';
-  const fl=document.querySelector('#firstLine .fl-main');if(fl)fl.innerHTML='Tap a pixel you like, or double-tap &amp; hold to lasso a patch, then press <b>Evolve</b>. Drag to pan, pinch to zoom.';
+  const jh=document.getElementById('joinHint');if(jh)jh.textContent=isV39()?'Drag to pan · pinch to zoom · tap a pixel or double-tap & hold to lasso — selections ripple live':'Drag to pan · pinch to zoom · tap a pixel · double-tap & hold to lasso · then Evolve';
+  const fl=document.querySelector('#firstLine .fl-main');if(fl)fl.innerHTML=isV39()?'Tap a pixel you like, or double-tap &amp; hold to lasso a patch — your selection ripples into the living canvas immediately.':'Tap a pixel you like, or double-tap &amp; hold to lasso a patch, then press <b>Evolve</b>. Drag to pan, pinch to zoom.';
   const ob=document.querySelectorAll('.ob-step-t');
   if(ob[3])ob[3].innerHTML='Pinch to <em>zoom</em>; drag with one finger to <em>move around</em> the canvas';
   if(ob[4])ob[4].innerHTML='<em>Tap</em> a pixel, or <em>double-tap &amp; hold</em> and drag to lasso a patch — lift inside the ring at the start to close it';
@@ -4680,12 +4715,15 @@ async function bootV39Theme(themeShort){
     const loaded=await startFromLive('v39-'+tid);
     if(!loaded){
       v39Eng=M.createV39Engine({theme:tid,WC,WR});
-      // Fast chunked warm-up so canvas opens lush and gallery-ready without blocking UI
-      v39Eng.warmUp(8);
+      v39Eng.initConstellation();
       renderAll();updateStats();
-      for(let s=0;s<18;s++){
-        v39Eng.stepEvolve({runPods:true});
-        if(s%4===3){renderAll();await new Promise(r=>setTimeout(r,0));}
+      // Progressive real B-cell warm-up (zero brush painting — delicate organic islands crystallize live)
+      for(let s=0;s<70;s++){
+        v39Eng.stepEvolve({runPods:true,fastWarm:true});
+        if(s%5===4){
+          if(s%10===9){renderAll();updateStats();}
+          await new Promise(r=>setTimeout(r,0));
+        }
       }
       generation=v39Eng.evolveCount;
     }
